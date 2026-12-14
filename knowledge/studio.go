@@ -27,6 +27,7 @@ type Asset struct {
 	SHA256   string `json:"sha256"`
 	Revision int    `json:"revision"`
 	Approval Pin    `json:"approval"`
+	Identity *Pin   `json:"identity,omitempty"`
 }
 
 type source struct {
@@ -147,8 +148,13 @@ func (a Asset) bound(d decision) bool {
 }
 
 func (r Request) asset(ctx context.Context, a Asset, approvals map[Pin]decision) ([]byte, string, error) {
-	if (a.SetID == "") == (a.AssetID == "") || !filepath.IsLocal(a.Path) || filepath.Clean(a.Path) != a.Path || a.Path == "." || strings.ContainsAny(a.Path, "\\\r\n\x00") || len(a.SHA256) != 64 || a.Revision <= 0 || !a.bound(approvals[a.Approval]) {
+	d, accepted := approvals[a.Approval]
+	validPath := filepath.IsLocal(a.Path) && filepath.Clean(a.Path) == a.Path && a.Path != "." && !strings.ContainsAny(a.Path, "\\\r\n\x00")
+	if !accepted || (a.SetID == "") == (a.AssetID == "") || !validPath || len(a.SHA256) != 64 || a.Revision <= 0 {
 		return nil, "", errors.New("asset requires a valid path and accepted decision binding")
+	}
+	if (a.Identity == nil && !a.bound(d)) || (a.Identity != nil && a.AssetID == "") {
+		return nil, "", errors.New("asset requires a direct decision binding or a pinned identity guide for a library asset")
 	}
 	var rights string
 	tool := "studio_brand"
@@ -190,6 +196,7 @@ func (r Request) asset(ctx context.Context, a Asset, approvals map[Pin]decision)
 				Latest     struct {
 					Revision int
 					Rights   string `json:"rights_notice"`
+					Sources  []source
 					SHA256   string
 					Name     string `json:"original_filename"`
 					Status   struct{ Selection, Proposal, Scope string }
@@ -202,6 +209,11 @@ func (r Request) asset(ctx context.Context, a Asset, approvals map[Pin]decision)
 		l := v.Asset.Latest
 		if v.Asset.Workspace != r.Workspace || (v.Asset.Visibility != "workspace" && !(v.Asset.Visibility == "project" && slices.Contains(v.Asset.Products, r.Product))) || v.Asset.ID != a.AssetID || l.Revision != a.Revision || l.Name != a.Path || l.SHA256 != a.SHA256 || l.Status.Selection != "selected" || l.Status.Proposal != "not_proposed" || strings.TrimSpace(l.Rights) == "" {
 			return nil, "", errors.New("Studio asset is stale, unselected or missing rights")
+		}
+		if a.Identity != nil {
+			if err := r.checkIdentity(ctx, a, d, l.Sources); err != nil {
+				return nil, "", err
+			}
 		}
 		rights = l.Rights + " (" + l.Status.Scope + ")"
 		args["action"] = "read"

@@ -12,3 +12,9 @@ The CLI calls `knowledge.Prepare` before Shape in a dedicated checkout. The disp
 Run `go test ./knowledge` from the repository root. Fixtures exercise authenticated MCP reads, pin and scope changes, chunked asset verification, ignored paths, interrupted inputs and standalone Canon.
 
 The native Build reader treats every directory under `.kogen/local/runs` as a Build record, including during Refine. Keep snapshots and staging directories outside it. Older research snapshots under `runs` cannot be resumed in place with this layout. Preserve their evidence. For snapshots with assets, start a new intake in a clean checkout and approve again because the embedded asset paths change. Never skip a Build record by name.
+
+### Selected lockups referenced through an identity guide
+
+When an accepted Room decision cites a Studio identity guide and the exact Figma design node, a library asset pin may include `"identity":{"id":"brand-kogen-identity","revision":1}`. The dispatcher still selects one asset explicitly. Supply its original filename, SHA-256, library ID and revision, and the accepted decision pin in `approval`.
+
+The current recorded guide must belong to the same project, match the exact document revision referenced in the decision, and contain the exact Studio asset revision link. The selected library asset must independently cite the same Figma node as the decision. The Coordinator reads only through the configured Studio connection. It never opens source links. The existing selection, proposal, rights and byte checks still apply. Resume checks the binding again. A changed guide requires fresh intake. An internal reference does not authorize public rollout.

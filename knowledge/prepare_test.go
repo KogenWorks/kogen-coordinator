@@ -37,7 +37,10 @@ func fake(t *testing.T, fault string) Request {
 	t.Helper()
 	root := setup(t)
 	a := Asset{SetID: "brand", Path: "art/logo.png", Revision: 5, SHA256: digest(logo), Approval: approval}
-	if fault == "library" || fault == "unselected" || fault == "rights" {
+	if strings.HasPrefix(fault, "identity") {
+		a.Identity = &Pin{"identity-guide", 2}
+	}
+	if a.Identity != nil || fault == "library" || fault == "unselected" || fault == "rights" {
 		a.SetID = ""
 		a.AssetID = "library-logo"
 		a.Path = "logo.png"
@@ -77,10 +80,19 @@ func fake(t *testing.T, fault string) Request {
 			if a.AssetID != "" {
 				src = object{"attachment": object{"asset_id": "library-logo", "revision": 5}}
 			}
+			if a.Identity != nil {
+				src = object{"reference": "http://" + r.Host + "/workspaces/ws/projects/shop/documents/identity-guide?revision=2"}
+				if fault == "identity-wrong-ref" {
+					src["reference"] = "unrelated"
+				}
+			}
 			if fault == "unapproved" {
 				src = object{"reference": "design notes"}
 			}
 			d := object{"revision": 3, "body": "Transparent logo on dark surfaces only", "title": "Logo", "sources": []object{src}}
+			if a.Identity != nil {
+				d["sources"] = []object{src, {"reference": "https://www.figma.com/design/abc/project?node-id=1-2"}}
+			}
 			item := object{"kind": "decision", "id": "brand-logo", "product_ids": []string{"shop"}, "accepted_revision": 3, "accepted": d, "latest": object{"revision": 4, "body": "draft must not be used"}}
 			if fault == "retired" {
 				item["retirement"] = object{}
@@ -105,6 +117,25 @@ func fake(t *testing.T, fault string) Request {
 			}
 			file := object{"path": a.Path, "sha256": a.SHA256, "revision": revision}
 			result = object{"product_id": "shop", "follows": []object{{"set_id": "brand", "files": []object{file}}}}
+		case "studio_document show":
+			if args["id"] != "identity-guide" || args["revision"] != float64(2) || args["product_id"] != "shop" {
+				t.Error("wrong identity request")
+			}
+			doc := object{"workspace_id": "ws", "product_id": "shop", "id": "identity-guide", "visibility": "project", "latest_revision": 2}
+			rev := object{"revision": 2, "status": "recorded", "body": "- [Logo](http://" + r.Host + "/workspaces/ws/projects/shop/assets/library-logo?revision=5)"}
+			switch fault {
+			case "identity-other-product":
+				doc["product_id"] = "other"
+			case "identity-stale":
+				doc["latest_revision"] = 3
+			case "identity-draft":
+				rev["status"] = "draft"
+			case "identity-retired":
+				doc["retirement"] = object{}
+			case "identity-wrong-asset":
+				rev["body"] = "[Logo](http://" + r.Host + "/workspaces/ws/projects/shop/assets/library-logo?revision=51)"
+			}
+			result = object{"document": doc, "revision": rev}
 		case "studio_asset show":
 			selected, rights := "selected", "owned by product"
 			if fault == "unselected" {
@@ -114,6 +145,15 @@ func fake(t *testing.T, fault string) Request {
 				rights = ""
 			}
 			latest := object{"revision": 5, "original_filename": a.Path, "sha256": a.SHA256, "rights_notice": rights, "status": object{"selection": selected, "proposal": "not_proposed", "scope": "dark header"}}
+			if fault == "identity-old-asset" {
+				latest["revision"] = 6
+			}
+			if fault == "identity-proposal" {
+				latest["status"].(object)["proposal"] = "exploratory"
+			}
+			if a.Identity != nil && fault != "identity-other-source" {
+				latest["sources"] = []object{{"reference": "https://www.figma.com/design/abc/project?node-id=1-2"}}
+			}
 			result = object{"asset": object{"id": "library-logo", "workspace_id": "ws", "visibility": "project", "product_ids": []string{"shop"}, "latest": latest}}
 		case "studio_brand revision-read", "studio_asset read":
 			off := int(args["offset"].(float64))
@@ -164,7 +204,7 @@ func file(t *testing.T, path string) string {
 }
 
 func TestApprovedSnapshot(t *testing.T) {
-	for _, mode := range []string{"brand", "library"} {
+	for _, mode := range []string{"brand", "library", "identity"} {
 		t.Run(mode, func(t *testing.T) {
 			r := fake(t, mode)
 			snap, e := Prepare(t.Context(), r)
@@ -212,7 +252,7 @@ func TestApprovedSnapshot(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
-	for _, fault := range []string{"unauthorized", "unapproved", "unselected", "rights", "scope", "stale", "retired", "proposed", "gap", "changed", "corrupt", "secret", "bad-path", "bad-id", "ignored", "tracked", "symlink", "digest"} {
+	for _, fault := range []string{"identity-old-asset", "identity-proposal", "identity-wrong-ref", "identity-other-product", "identity-stale", "identity-draft", "identity-retired", "identity-wrong-asset", "identity-other-source", "unauthorized", "unapproved", "unselected", "rights", "scope", "stale", "retired", "proposed", "gap", "changed", "corrupt", "secret", "bad-path", "bad-id", "ignored", "tracked", "symlink", "digest"} {
 		t.Run(fault, func(t *testing.T) {
 			r := fake(t, fault)
 			local := filepath.Join(r.Root, ".kogen/local")
