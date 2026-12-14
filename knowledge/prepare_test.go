@@ -172,7 +172,7 @@ func TestApprovedSnapshot(t *testing.T) {
 				t.Fatalf("snapshot=%v error=%v", snap, e)
 			}
 			local := filepath.Join(r.Root, ".kogen/local")
-			path := ".kogen/local/runs/r1/assets/" + digest(logo) + "/logo.png"
+			path := ".kogen/local/knowledge-snapshots/r1/assets/" + digest(logo) + "/logo.png"
 			if file(t, filepath.Join(r.Root, path)) != string(logo) {
 				t.Fatal("wrong logo")
 			}
@@ -325,5 +325,36 @@ func TestBaselineSummary(t *testing.T) {
 		if !strings.Contains(got, tc.want) || !strings.Contains(got, ".kogen/local/knowledge/canon-baseline.txt") || !strings.Contains(got, digest(in)) || strings.Contains(got, "src.go") {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestKnowledgeNeverCreatesBuildRecords(t *testing.T) {
+	r := fake(t, "")
+	local := filepath.Join(r.Root, ".kogen", "local")
+	snap, err := Prepare(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(local, "runs")); !os.IsNotExist(err) {
+		t.Fatalf("knowledge created a native Build record directory: %v", err)
+	}
+	r.Resume = true
+	r.ExpectedDigest = snap.Digest
+	if _, err := Prepare(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRejectLinkedSnapshotParent(t *testing.T) {
+	r := fake(t, "")
+	local := filepath.Join(r.Root, ".kogen", "local")
+	if err := os.MkdirAll(local, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(local, "knowledge-snapshots")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Prepare(t.Context(), r); err == nil {
+		t.Fatal("accepted linked snapshot parent")
 	}
 }

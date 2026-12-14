@@ -52,7 +52,7 @@ func (r Request) checkLocal(ctx context.Context) (string, error) {
 		return "", errors.New("knowledge requires checkout and run ID")
 	}
 	local := filepath.Join(r.Root, ".kogen", "local")
-	for _, dir := range []string{filepath.Dir(local), local, filepath.Join(local, "runs")} {
+	for _, dir := range []string{filepath.Dir(local), local, filepath.Join(local, "knowledge-snapshots")} {
 		fi, e := os.Lstat(dir)
 		if os.IsNotExist(e) {
 			continue
@@ -65,7 +65,7 @@ func (r Request) checkLocal(ctx context.Context) (string, error) {
 	if e != nil || len(ls) > 0 {
 		return "", errors.New("knowledge requires an untracked .kogen/local directory")
 	}
-	for _, p := range []string{".kogen/local/knowledge", ".kogen/local/runs/" + r.RunID + "/"} {
+	for _, p := range []string{".kogen/local/knowledge", ".kogen/local/knowledge-snapshots/" + r.RunID + "/"} {
 		if exec.CommandContext(ctx, "git", "-C", r.Root, "check-ignore", "-q", "--", p).Run() != nil {
 			return "", errors.New("ignore /.kogen/local/ before preparing knowledge")
 		}
@@ -98,7 +98,7 @@ func (r Request) render(ctx context.Context) (record, map[string][]byte, error) 
 		}
 		path := filepath.Join("assets", a.SHA256, filepath.Base(a.Path))
 		files[path] = b
-		fmt.Fprintf(&body, "\nApproved asset under %s r%d: %s\n", a.Approval.ID, a.Approval.Revision, filepath.Join(".kogen", "local", "runs", r.RunID, path))
+		fmt.Fprintf(&body, "\nApproved asset under %s r%d: %s\n", a.Approval.ID, a.Approval.Revision, filepath.Join(".kogen", "local", "knowledge-snapshots", r.RunID, path))
 		if rights != "" {
 			fmt.Fprintf(&body, "Rights and scope: %s\n", rights)
 		}
@@ -233,8 +233,8 @@ func Prepare(ctx context.Context, r Request) (Snapshot, error) {
 	if e != nil {
 		return Snapshot{}, e
 	}
-	run := filepath.Join(local, "runs", r.RunID)
-	target := filepath.Join("runs", r.RunID, "knowledge")
+	run := filepath.Join(local, "knowledge-snapshots", r.RunID)
+	target := filepath.Join("knowledge-snapshots", r.RunID, "knowledge")
 	active := filepath.Join(local, "knowledge")
 	current, e := os.Readlink(active)
 	if e != nil && !os.IsNotExist(e) {
