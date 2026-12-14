@@ -1,0 +1,251 @@
+package knowledge
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+type Pin struct {
+	ID       string `json:"id"`
+	Revision int    `json:"revision"`
+}
+
+type Asset struct {
+	AssetID  string `json:"asset_id,omitempty"`
+	SetID    string `json:"set_id,omitempty"`
+	Path     string `json:"path"`
+	SHA256   string `json:"sha256"`
+	Revision int    `json:"revision"`
+	Approval Pin    `json:"approval"`
+}
+
+type source struct {
+	Reference  string `json:"reference"`
+	Attachment struct {
+		AssetID  string `json:"asset_id"`
+		Revision int    `json:"revision"`
+	} `json:"attachment"`
+}
+
+type decision struct {
+	Revision int      `json:"revision"`
+	Title    string   `json:"title"`
+	Body     string   `json:"body"`
+	Sources  []source `json:"sources"`
+}
+
+func endpoint(server string) (string, error) {
+	u, e := url.Parse(server)
+	if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname()))) {
+		return "", errors.New("Studio requires an HTTPS service endpoint")
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	if !strings.HasSuffix(u.Path, "/mcp") {
+		u.Path += "/mcp"
+	}
+	return u.String(), nil
+}
+
+func (r Request) read(ctx context.Context, tool string, args map[string]any, out any) error {
+	args["workspace_id"] = r.Workspace
+	data, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", r.Server, bytes.NewReader(data))
+	if err != nil {
+		return errors.New("invalid Studio endpoint")
+	}
+	req.Header.Set("Authorization", "Bearer "+r.Token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	client := http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("%s %s: Studio unavailable", tool, args["action"])
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return fmt.Errorf("%s %s: Studio HTTP %d", tool, args["action"], res.StatusCode)
+	}
+	var m struct {
+		JSONRPC string
+		ID      int
+		Error   any
+		Result  struct {
+			IsError           bool
+			StructuredContent struct {
+				Result json.RawMessage
+				Error  any
+			}
+		}
+	}
+	if json.NewDecoder(res.Body).Decode(&m) != nil || m.JSONRPC != "2.0" || m.ID != 1 || m.Error != nil || m.Result.IsError || m.Result.StructuredContent.Error != nil || json.Unmarshal(m.Result.StructuredContent.Result, out) != nil {
+		return fmt.Errorf("%s %s: refused or invalid Studio reply", tool, args["action"])
+	}
+	return nil
+}
+
+func (r Request) decisions(ctx context.Context) (map[Pin]decision, error) {
+	out := map[Pin]decision{}
+	if r.Product == "" {
+		return out, nil
+	}
+	var product struct{ Product struct{ ID string } }
+	if err := r.read(ctx, "studio_products", map[string]any{"action": "show", "product_id": r.Product}, &product); err != nil {
+		return nil, err
+	}
+	if product.Product.ID != r.Product {
+		return nil, errors.New("Studio product mismatch")
+	}
+	for _, p := range r.Decisions {
+		if _, dup := out[p]; dup || p.ID == "" || p.Revision <= 0 {
+			return nil, errors.New("invalid or duplicate decision pin")
+		}
+		var v struct {
+			Product string `json:"product_id"`
+			Record  struct {
+				ID, Kind         string
+				Products         []string `json:"product_ids"`
+				AcceptedRevision int      `json:"accepted_revision"`
+				Accepted         decision
+				Retirement       any
+			}
+		}
+		if err := r.read(ctx, "studio_room", map[string]any{"product_id": r.Product, "action": "show", "id": p.ID}, &v); err != nil {
+			return nil, fmt.Errorf("decision %s: %w", p.ID, err)
+		}
+		item := v.Record
+		if v.Product != r.Product || !slices.Contains(item.Products, r.Product) || item.ID != p.ID || item.Kind != "decision" || item.Retirement != nil || item.AcceptedRevision != p.Revision || item.Accepted.Revision != p.Revision || strings.TrimSpace(item.Accepted.Body) == "" {
+			return nil, fmt.Errorf("decision %s r%d is unavailable, changed or unapproved for this product", p.ID, p.Revision)
+		}
+		out[p] = item.Accepted
+	}
+	return out, nil
+}
+
+func (a Asset) bound(d decision) bool {
+	for _, s := range d.Sources {
+		if a.AssetID != "" && s.Attachment.AssetID == a.AssetID && s.Attachment.Revision == a.Revision {
+			return true
+		}
+		if a.SetID != "" && s.Reference == fmt.Sprintf("studio_brand/%s/%d/%s", a.SetID, a.Revision, a.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r Request) asset(ctx context.Context, a Asset, approvals map[Pin]decision) ([]byte, string, error) {
+	if (a.SetID == "") == (a.AssetID == "") || !filepath.IsLocal(a.Path) || filepath.Clean(a.Path) != a.Path || a.Path == "." || strings.ContainsAny(a.Path, "\\\r\n\x00") || len(a.SHA256) != 64 || a.Revision <= 0 || !a.bound(approvals[a.Approval]) {
+		return nil, "", errors.New("asset requires a valid path and accepted decision binding")
+	}
+	var rights string
+	tool := "studio_brand"
+	args := map[string]any{"action": "revision-read", "set_id": a.SetID, "revision": a.Revision}
+	if a.SetID != "" {
+		var f struct {
+			Product string `json:"product_id"`
+			Follows []struct {
+				SetID string `json:"set_id"`
+				Files []struct {
+					Path, SHA256 string
+					Revision     int
+				}
+			}
+		}
+		if err := r.read(ctx, tool, map[string]any{"action": "follows", "product_id": r.Product}, &f); err != nil {
+			return nil, "", err
+		}
+		found := false
+		for _, set := range f.Follows {
+			for _, file := range set.Files {
+				if set.SetID == a.SetID && file.Path == a.Path && file.Revision == a.Revision && file.SHA256 == a.SHA256 {
+					found = true
+				}
+			}
+		}
+		if f.Product != r.Product || !found {
+			return nil, "", errors.New("brand file is no longer followed at the approved revision")
+		}
+	} else {
+		tool = "studio_asset"
+		args = map[string]any{"action": "show", "product_id": r.Product, "id": a.AssetID, "revision": a.Revision}
+		var v struct {
+			Asset struct {
+				Workspace  string `json:"workspace_id"`
+				ID         string
+				Visibility string
+				Products   []string `json:"product_ids"`
+				Latest     struct {
+					Revision int
+					Rights   string `json:"rights_notice"`
+					SHA256   string
+					Name     string `json:"original_filename"`
+					Status   struct{ Selection, Proposal, Scope string }
+				}
+			}
+		}
+		if err := r.read(ctx, tool, args, &v); err != nil {
+			return nil, "", err
+		}
+		l := v.Asset.Latest
+		if v.Asset.Workspace != r.Workspace || (v.Asset.Visibility != "workspace" && !(v.Asset.Visibility == "project" && slices.Contains(v.Asset.Products, r.Product))) || v.Asset.ID != a.AssetID || l.Revision != a.Revision || l.Name != a.Path || l.SHA256 != a.SHA256 || l.Status.Selection != "selected" || l.Status.Proposal != "not_proposed" || strings.TrimSpace(l.Rights) == "" {
+			return nil, "", errors.New("Studio asset is stale, unselected or missing rights")
+		}
+		rights = l.Rights + " (" + l.Status.Scope + ")"
+		args["action"] = "read"
+	}
+	if r.Resume {
+		return nil, rights, nil
+	}
+	var data []byte
+	total := -1
+	for {
+		args["offset"] = len(data)
+		args["limit"] = 65536
+		var c struct {
+			ID, Path, SHA256 string
+			Name             string `json:"original_filename"`
+			SetID            string `json:"set_id"`
+			Revision, Offset int
+			Total            int    `json:"total_bytes"`
+			Bytes            string `json:"content_base64"`
+			Next             *int   `json:"next_offset"`
+		}
+		if err := r.read(ctx, tool, args, &c); err != nil {
+			return nil, "", err
+		}
+		if a.AssetID != "" {
+			c.Path = c.Name
+		}
+		b, e := base64.StdEncoding.Strict().DecodeString(c.Bytes)
+		if total == -1 {
+			total = c.Total
+		}
+		if e != nil || c.ID != a.AssetID || c.SetID != a.SetID || c.Revision != a.Revision || c.Path != a.Path || c.SHA256 != a.SHA256 || c.Offset != len(data) || c.Total != total || len(b) == 0 || len(data)+len(b) > total {
+			return nil, "", errors.New("invalid Studio asset chunk")
+		}
+		data = append(data, b...)
+		if c.Next == nil {
+			break
+		}
+		if *c.Next != len(data) {
+			return nil, "", errors.New("Studio asset chunk gap")
+		}
+	}
+	if len(data) != total || digest(data) != a.SHA256 {
+		return nil, "", errors.New("Studio asset integrity mismatch")
+	}
+	return data, rights, nil
+}

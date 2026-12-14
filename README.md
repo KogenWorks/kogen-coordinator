@@ -12,6 +12,7 @@ It is a component of [Kogen](https://github.com/KogenAI/kogen), which pins an ex
 - `route`: the outer routing of a Build's candidate through its phases (verify, independent review with its repairs, the implementer's repair of a red candidate, commit) and the resume of a Build stopped at one of those steps. The phases are reached through narrow interfaces (`route.Steps`); each keeps its own policies and state.
 - `contract`: the contract suite: what kogen-coordinator's consumers (kogen, kogen-executor, kogen-verification, kogen-shaping, kogen-review, kogen-build) use, pinned in tests that run in `go test ./...`: the exported API they call, the behaviours they rely on and the file and wire formats they read or write. An intended interface change edits it together with paired consumer items. See [contract/](contract/).
 
+- [`knowledge`](knowledge/README.md): phase inputs from selected Studio decisions, assets and local Canon.
 - `rules`: scoped Studio rule snapshots (see [Studio rule snapshots](#studio-rule-snapshots)).
 - `consumes/kogen-loop`: the coordinator’s consumer contract for its pinned kogen-loop dependency; see the [suite and use inventory](consumes/kogen-loop/README.md).
 

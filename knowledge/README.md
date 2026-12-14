@@ -1,0 +1,12 @@
+# Product knowledge
+
+The CLI calls `knowledge.Prepare` before Shape in a dedicated checkout. The dispatcher supplies the checkout, a fresh run ID, the request text, the authenticated Studio endpoint, workspace, product and exact decision revisions. Keep dispatcher inputs and the returned digest outside the checkout. Neither a repository file nor a model selects the endpoint or token. Without Studio selection, a caller may request local Canon alone or skip intake.
+
+1. Ignore `/.kogen/local/` and keep it untracked. Use one active run per checkout. Existing manually supplied phase files are never replaced.
+2. Supply decision pins such as `{"id":"brand-logo","revision":3}`. The product must still have that accepted Room revision. Proposals and retired records cannot supply requirements.
+3. Select only files approved for this use. An asset pin names `path`, `revision`, `sha256`, `approval` (one of the selected decision pins) and either `asset_id` or `set_id`. Library artwork requires a matching accepted source attachment and a current selected, non-proposed original with rights information. For a shared file the accepted decision must cite the exact source reference `studio_brand/<set-id>/<file-revision>/<path>` and the product must follow that file. A reference provides traceability. The dispatcher is responsible for checking that the use is permitted under the decision and rights notice.
+4. Supply the local Canon executable in `Canon`. Shape gets rules, Build gets task-matched recipes too, and Review gets breach guidance. Build and Review include the original findings. These are baseline observations. Run final checks separately.
+5. The coordinator stages the complete snapshot at `.kogen/local/runs/<run-id>/` and publishes a relative `.kogen/local/knowledge` link only after success. It exposes `shape.md`, `build.md`, `review.md` and `manifest.json`. Original assets live in the run's `assets/<sha256>/` directory. Do not commit these files.
+6. Before later phases send the same request with `Resume` and the original `ExpectedDigest`. The coordinator checks Studio acceptance, file metadata and all saved hashes without running Canon against the changed checkout. Stop on errors. Restore access before retrying an unchanged run. Changed requirements or damaged snapshots require a fresh checkout and new approval.
+
+Run `go test ./knowledge` from the repository root. Fixtures exercise authenticated MCP reads, pin and scope changes, chunked asset verification, ignored paths, interrupted inputs and standalone Canon.
