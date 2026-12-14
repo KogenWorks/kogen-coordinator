@@ -45,6 +45,33 @@ the baseline it had before the lineup existed. The local path is never added by 
 not automatically protected; explicit `protect` patterns continue to apply. Thus local-only
 changes do not affect the ordinary approval hash, while adding or changing the team file does.
 
+## Independent checks
+
+In `.kogen/project.yaml`, give two or more adjacent checks the same
+`parallel_group` to declare that their full commands can run together.
+Use lowercase letters or digits separated by single hyphens. A group
+name cannot reappear after another check breaks the group.
+
+```yaml
+commands:
+  checks:
+    - name: format
+      run: mix format --check-formatted
+      parallel_group: source
+    - name: lint
+      run: mix credo --strict
+      parallel_group: source
+    - name: test
+      run: mix test
+```
+
+Group commands only if they can run independently without racing on
+shared files, databases or ports. Verification may run them serially.
+Setup and affected commands stay outside the group. Omitting the key
+preserves existing scheduling and checkpoint bytes. A host-local check
+cannot set the key. Changing a member's command locally clears the
+entire group's opt-in for that host.
+
 ## Host-local lineups and checks
 
 `project.LoadConfig(root)` reads the model lineup from the team file `.kogen/models.yaml` and the

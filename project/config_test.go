@@ -1090,3 +1090,52 @@ func TestCheckJSONOmitsAnEmptyAffectedCommand(t *testing.T) {
 		t.Errorf("checks JSON %s, want %s", b, want)
 	}
 }
+
+func TestInvalidParallelGroups(t *testing.T) {
+	const prefix = "version: 1\ncommands:\n  checks:\n"
+	const first = "    - name: a\n      run: a\n      parallel_group: "
+	for _, value := range []string{"", "''", "Bad", "two words", "bad--id", "123", "true", "[]", "null"} {
+		err := configError(t, prefix+first+value+"\n", ConfigPath)
+		if len(err.Lines) != 1 || !strings.HasPrefix(err.Lines[0], "line 6: parallel_group must be") {
+			t.Errorf("group %q: %v", value, err.Lines)
+		}
+	}
+	const pair = first + "x\n    - name: b\n      run: b\n      parallel_group: x\n"
+	const gap = "    - name: gap\n      run: serial\n"
+	for _, tc := range []struct{ checks, want string }{
+		{first + "x\n", "requires at least two checks"},
+		{first + "x\n" + gap, "requires at least two checks"},
+		{pair + gap + "    - name: c\n      run: c\n      parallel_group: x\n", "must be contiguous"},
+	} {
+		err := configError(t, prefix+tc.checks, ConfigPath)
+		if len(err.Lines) != 1 || !strings.Contains(err.Lines[0], tc.want) {
+			t.Errorf("%q: %v", tc.checks, err.Lines)
+		}
+	}
+}
+
+func TestLocalRunChangeClearsOnlyItsParallelGroup(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ConfigPath, `version: 1
+commands:
+  checks:
+    - {name: a, run: first, parallel_group: one}
+    - {name: b, run: second, parallel_group: one}
+    - {name: c, run: third, parallel_group: two}
+    - {name: d, run: fourth, parallel_group: two}
+`)
+	writeFile(t, root, LocalChecksPath, "checks:\n  - {name: b, run: changed}\n  - {name: c, run: third}\n")
+	cfg, err := LoadConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Check{{Name: "a", Run: "first"}, {Name: "b", Run: "changed"},
+		{Name: "c", Run: "third", ParallelGroup: "two"}, {Name: "d", Run: "fourth", ParallelGroup: "two"}}
+	if !slices.Equal(cfg.Checks, want) {
+		t.Fatalf("overlay checks = %+v, want %+v", cfg.Checks, want)
+	}
+	writeFile(t, root, LocalChecksPath, "checks:\n  - {name: b, run: changed, parallel_group: two}\n")
+	if _, err := LoadConfig(root); err == nil {
+		t.Fatal("local override injected parallel_group")
+	}
+}

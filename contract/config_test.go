@@ -383,3 +383,46 @@ func TestProtectDiagnosticsContract(t *testing.T) {
 		}
 	}
 }
+
+// Verification may overlap adjacent checks only when the project opted in.
+func TestParallelCheckGroupContract(t *testing.T) {
+	const text = `version: 1
+commands:
+  checks:
+    - name: prepare
+      run: prepare
+    - name: test
+      run: mix test
+      parallel_group: independent
+      affected: mix test --stale
+    - name: lint
+      run: mix credo --strict
+      parallel_group: independent
+    - name: finish
+      run: report
+`
+	cfg, err := project.ParseConfig(text, project.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []project.Check{
+		{Name: "prepare", Run: "prepare"},
+		{Name: "test", Run: "mix test", Affected: "mix test --stale", ParallelGroup: "independent"},
+		{Name: "lint", Run: "mix credo --strict", ParallelGroup: "independent"},
+		{Name: "finish", Run: "report"},
+	}
+	if !reflect.DeepEqual(cfg.Checks, want) {
+		t.Fatalf("checks = %+v, want %+v", cfg.Checks, want)
+	}
+	again, err := project.ParseConfig(project.RenderConfig(cfg), project.ConfigPath)
+	if err != nil || !reflect.DeepEqual(again.Checks, want) {
+		t.Fatalf("rendered project lost checks: %+v, %v", again, err)
+	}
+	raw, err := json.Marshal(cfg.Checks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(raw), `"ParallelGroup":"independent"`) != 2 || strings.Contains(string(raw), `"ParallelGroup":""`) {
+		t.Fatalf("unexpected checkpoint JSON: %s", raw)
+	}
+}

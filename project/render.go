@@ -54,6 +54,9 @@ func RenderConfig(c *Config) string {
 	checks := make([]string, len(c.Checks))
 	for i, ch := range c.Checks {
 		checks[i] = "name: " + ch.Name + "\n      run: " + yamlQuote(ch.Run)
+		if ch.ParallelGroup != "" {
+			checks[i] += "\n      parallel_group: " + yamlQuote(ch.ParallelGroup)
+		}
 		if ch.Affected != "" {
 			checks[i] += "\n      affected: " + yamlQuote(ch.Affected)
 		}

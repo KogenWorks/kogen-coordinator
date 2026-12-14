@@ -57,10 +57,12 @@ func (r Role) External() bool { return r.Executor != "" && r.Executor != Executo
 // Check is a project check: a unique lowercase name and its command. Affected is the optional
 // command (the `affected:` key of the check) a Build runs first after a builder round, as the
 // cheap part of the check; it never replaces Run, which stays the whole gate. It is omitted from JSON
-// when empty so existing checkpoints keep their bytes.
+// when empty so existing checkpoints keep their bytes. ParallelGroup opts adjacent
+// independent full checks into concurrent verification.
 type Check struct {
-	Name, Run string
-	Affected  string `json:",omitempty"`
+	Name, Run     string
+	Affected      string `json:",omitempty"`
+	ParallelGroup string `json:",omitempty"`
 }
 
 // Acceptance is the acceptance command and the folder shaping writes step files to
@@ -196,9 +198,18 @@ func applyFiles(root string, cfg *Config) error {
 		if len(problems) > 0 {
 			return configProblems(filepath.Join(root, LocalChecksPath), problems)
 		}
+		// Only the committed commands were declared independent. A local
+		// replacement changes that assumption for its entire group.
+		changed := make(map[string]bool)
 		for i, c := range cfg.Checks {
-			if run, ok := runs[c.Name]; ok {
+			if run, ok := runs[c.Name]; ok && run != c.Run {
 				cfg.Checks[i].Run = run
+				changed[c.ParallelGroup] = true
+			}
+		}
+		for i, c := range cfg.Checks {
+			if changed[c.ParallelGroup] {
+				cfg.Checks[i].ParallelGroup = ""
 			}
 		}
 	}
@@ -410,14 +421,23 @@ func (v *validator) checks(node *yamlNode) []Check {
 			v.add(item.line, "a check must be {name, run}")
 			continue
 		}
-		unknown := false
+		invalid := false
+		var group string
 		for _, p := range item.pairs {
-			if p.key != "name" && p.key != "run" && p.key != "affected" {
+			switch p.key {
+			case "name", "run", "affected":
+			case "parallel_group":
+				group, _ = stringAt(item.pairs, p.key)
+				if !checkNameRe.MatchString(group) {
+					v.add(p.line, "parallel_group must be a non-empty lowercase check identifier")
+					invalid = true
+				}
+			default:
 				v.add(p.line, "unknown key "+p.key)
-				unknown = true
+				invalid = true
 			}
 		}
-		if unknown {
+		if invalid {
 			continue
 		}
 		name, okName := stringAt(item.pairs, "name")
@@ -437,10 +457,31 @@ func (v *validator) checks(node *yamlNode) []Check {
 		case hasCheck(list, name):
 			v.add(item.line, "check name "+name+" is used twice")
 		default:
-			list = append(list, Check{Name: name, Run: run, Affected: affected})
+			list = append(list, Check{Name: name, Run: run, Affected: affected, ParallelGroup: group})
 		}
 	}
+	if len(list) == len(node.items) {
+		v.checkGroups(list, node.items)
+	}
 	return list
+}
+
+// Each name denotes exactly one contiguous block of at least two checks.
+// Never silently join independent blocks across an intervening command.
+func (v *validator) checkGroups(checks []Check, items []*yamlNode) {
+	seen := make(map[string]bool)
+	for i, c := range checks {
+		group := c.ParallelGroup
+		if group == "" || (i > 0 && checks[i-1].ParallelGroup == group) {
+			continue
+		}
+		if seen[group] {
+			v.add(items[i].line, "parallel_group "+group+" must be contiguous")
+		} else if i+1 == len(checks) || checks[i+1].ParallelGroup != group {
+			v.add(items[i].line, "parallel_group "+group+" requires at least two checks")
+		}
+		seen[group] = true
+	}
 }
 
 // affectedAt is the optional affected command of a check mapping: absent is "", and a present one
