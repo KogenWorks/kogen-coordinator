@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -116,7 +118,7 @@ func (r Request) render(ctx context.Context) (record, map[string][]byte, error) 
 			return m, nil, err
 		}
 		m.Canon = digest(data)
-		phases, err = r.canon(ctx, bin)
+		phases, err = r.canon(ctx, bin, files)
 		if err != nil {
 			return m, nil, err
 		}
@@ -130,7 +132,7 @@ func (r Request) render(ctx context.Context) (record, map[string][]byte, error) 
 	return m, files, nil
 }
 
-func (r Request) canon(ctx context.Context, bin string) (map[string]string, error) {
+func (r Request) canon(ctx context.Context, bin string, files map[string][]byte) (map[string]string, error) {
 	task, e := os.CreateTemp("", "canon-task-*")
 	if e != nil {
 		return nil, e
@@ -166,12 +168,43 @@ func (r Request) canon(ctx context.Context, bin string) (map[string]string, erro
 	if e != nil && (!isFinding(e) || len(checks) == 0) {
 		return nil, errors.New("kogen-canon check failed")
 	}
-	if len(checks) > 0 {
-		for _, phase := range []string{"build", "review"} {
-			phases[phase] += "\n## Canon baseline before changes\n" + string(checks)
-		}
+	files[baselinePath] = checks
+	summary := baselineSummary(checks)
+	for _, phase := range []string{"build", "review"} {
+		phases[phase] += summary
 	}
 	return phases, nil
+}
+
+const baselinePath = "knowledge/canon-baseline.txt"
+
+var checkCount = regexp.MustCompile(`^([a-zA-Z0-9_.-]+): ([0-9]+)$`)
+
+func baselineSummary(raw []byte) string {
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	i, total := len(lines), 0
+	for i > 0 {
+		match := checkCount.FindStringSubmatch(lines[i-1])
+		if match == nil {
+			break
+		}
+		n, err := strconv.Atoi(match[2])
+		if err != nil {
+			break
+		}
+		total += n
+		i--
+	}
+	status := fmt.Sprintf("Checks run: %d. Findings: %d.", len(lines)-i, total)
+	switch {
+	case len(raw) == 0:
+		status = "No applicable checks ran."
+	case i == len(lines) || i != total:
+		status = "Counts unavailable. Inspect the full output."
+	default:
+		status += "\n" + strings.Join(lines[i:], "\n")
+	}
+	return fmt.Sprintf("\n## Canon baseline before changes\n%s\nFull output: .kogen/local/%s (SHA-256 %s)\n", status, baselinePath, digest(raw))
 }
 
 func isFinding(err error) bool { var e *exec.ExitError; return errors.As(err, &e) && e.ExitCode() == 1 }
@@ -282,6 +315,9 @@ func verify(run, current, target string, r Request, want record) (Snapshot, erro
 		return Snapshot{}, errors.New("invalid knowledge manifest")
 	}
 	want.Canon = stored.Canon
+	if sum, ok := stored.Files[baselinePath]; ok {
+		want.Files[baselinePath] = sum
+	}
 	for _, phase := range []string{"shape", "build", "review"} {
 		name := "knowledge/" + phase + ".md"
 		want.Files[name] = stored.Files[name]

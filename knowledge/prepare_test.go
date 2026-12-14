@@ -266,7 +266,7 @@ func TestStandalone(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "canon")
 	if e := os.WriteFile(bin, []byte(`#!/bin/sh
 test -z "$STUDIO_TOKEN" || exit 2
-if [ "$1" = check ]; then echo 'warning in baseline'; exit 1; fi
+if [ "$1" = check ]; then echo 'warning app.go:2 bad check'; echo 'warning: 1'; exit 1; fi
 test "$(cat "$6")" = 'cache fixes' || exit 2
 case "$4" in
 build) echo 'Rule text'; echo 'Recipe react: use cache' ;;
@@ -283,6 +283,9 @@ esac`), 0700); e != nil {
 	}
 	for _, p := range []string{"shape", "build", "review"} {
 		data := file(t, filepath.Join(root, ".kogen/local/knowledge", p+".md"))
+		if strings.Contains(data, "app.go:2") || (p != "shape" && !strings.Contains(data, "warning: 1")) {
+			t.Fatal("wrong check summary", data)
+		}
 		if strings.Contains(data, "Recipe") != (p == "build") || strings.Contains(data, "Breach") != (p == "review") || strings.Contains(data, "baseline") != (p != "shape") {
 			t.Fatal(p, data)
 		}
@@ -294,5 +297,33 @@ esac`), 0700); e != nil {
 	r.ExpectedDigest = snap.Digest
 	if _, e = Prepare(t.Context(), r); e != nil {
 		t.Fatal(e)
+	}
+	baseline := filepath.Join(root, ".kogen/local/knowledge/canon-baseline.txt")
+	if !strings.Contains(file(t, baseline), "app.go:2") {
+		t.Fatal("baseline missing detail")
+	}
+	if e := os.Remove(baseline); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(baseline, []byte("warning: 0"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = Prepare(t.Context(), r); e == nil {
+		t.Fatal("tampered baseline accepted")
+	}
+}
+
+func TestBaselineSummary(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", "No applicable checks ran."},
+		{"check-a: 0\ncheck-b: 0\n", "Checks run: 2. Findings: 0.\ncheck-a: 0\ncheck-b: 0"},
+		{"check-a src.go:9 warning\ncheck-a: 1\ncheck-b: 0\n", "Checks run: 2. Findings: 1.\ncheck-a: 1\ncheck-b: 0"},
+		{"check-a src.go:9 warning\ncheck-a: 0\n", "Counts unavailable"},
+	} {
+		in := []byte(tc.in)
+		got := baselineSummary(in)
+		if !strings.Contains(got, tc.want) || !strings.Contains(got, ".kogen/local/knowledge/canon-baseline.txt") || !strings.Contains(got, digest(in)) || strings.Contains(got, "src.go") {
+			t.Fatal(got)
+		}
 	}
 }
