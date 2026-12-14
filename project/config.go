@@ -35,7 +35,7 @@ const DefaultProvider = "chatgpt"
 // BaseURL is set only for the openai-compatible and messages-compatible providers (the host's /v1 base); it is
 // omitted from JSON when empty so existing checkpoints keep their bytes.
 //
-// Executor is "" for the native role (including `executor: native`) or "claude-code".
+// Executor is "" for the native role (including `executor: native`) or an external executor name.
 // Both are omitted from JSON when empty so existing checkpoints keep their bytes.
 type Role struct {
 	Provider, Model, Effort string
@@ -45,8 +45,9 @@ type Role struct {
 
 // Executor names a role may select (the native one is the empty Executor).
 const (
-	ExecutorNative     = "native"
-	ExecutorClaudeCode = "claude-code"
+	ExecutorNative      = "native"
+	ExecutorClaudeCode  = "claude-code"
+	ExecutorAntigravity = "antigravity"
 )
 
 // External reports whether the role is served by an external executor instead of Kogen's own
@@ -490,8 +491,8 @@ func (v *validator) models(node *yamlNode) map[string]Role {
 		if !ok {
 			continue
 		}
-		if exec == ExecutorClaudeCode {
-			if r, ok := v.externalRole(rest, "models."+p.key, p.line); ok {
+		if exec != "" {
+			if r, ok := v.externalRole(exec, rest, "models."+p.key, p.line); ok {
 				r.Executor = exec
 				roles[p.key] = r
 			}
@@ -535,12 +536,12 @@ func (v *validator) executorKeys(p yamlPair) (rest *yamlNode, exec string, ok bo
 	rest = &copied
 	if execPair != nil {
 		n := execPair.node
-		if n.kind == kindScalar && !n.null && isString(n) && (n.text == ExecutorNative || n.text == ExecutorClaudeCode) {
-			if n.text == ExecutorClaudeCode {
-				exec = ExecutorClaudeCode
+		if n.kind == kindScalar && !n.null && isString(n) && (n.text == ExecutorNative || n.text == ExecutorClaudeCode || n.text == ExecutorAntigravity) {
+			if n.text != ExecutorNative {
+				exec = n.text
 			}
 		} else {
-			v.add(execPair.line, path+".executor must be native or claude-code")
+			v.add(execPair.line, path+".executor must be native, claude-code or antigravity")
 			ok = false
 		}
 	}
@@ -549,11 +550,11 @@ func (v *validator) executorKeys(p yamlPair) (rest *yamlNode, exec string, ok bo
 
 // externalRole is a role served by an external executor: Kogen's provider keys do not apply
 // (the executor uses its own sign-in), model and effort are required and passed through.
-func (v *validator) externalRole(node *yamlNode, path string, line int) (Role, bool) {
+func (v *validator) externalRole(exec string, node *yamlNode, path string, line int) (Role, bool) {
 	good := true
 	for _, p := range node.pairs {
 		if p.key == "provider" || p.key == "base_url" {
-			v.add(p.line, path+"."+p.key+" is not allowed with executor claude-code")
+			v.add(p.line, path+"."+p.key+" is not allowed with executor "+exec)
 			good = false
 		}
 	}
@@ -562,10 +563,10 @@ func (v *validator) externalRole(node *yamlNode, path string, line int) (Role, b
 	}
 	m, e, ok := modelEffort(node, true)
 	if !ok {
-		v.add(line, path+" with executor claude-code must be {model, effort} non-blank strings")
+		v.add(line, path+" with executor "+exec+" must be {model, effort} non-blank strings")
 		return Role{}, false
 	}
-	if !v.checkEffort(node.pairs, path, line, ExecutorClaudeCode, e) {
+	if !v.checkEffort(node.pairs, path, line, exec, e) {
 		return Role{}, false
 	}
 	return Role{Model: m, Effort: e}, true
@@ -574,9 +575,10 @@ func (v *validator) externalRole(node *yamlNode, path string, line int) (Role, b
 // effortLists are the efforts known per route, exact and case-sensitive. Routes without an
 // entry pass any effort through, except ultra, which no route lists.
 var effortLists = map[string][]string{
-	"anthropic":        {"low", "medium", "high", "xhigh", "max"},
-	"supergrok":        {"low", "medium", "high", "xhigh"},
-	ExecutorClaudeCode: {"low", "medium", "high", "xhigh", "max"},
+	"anthropic":         {"low", "medium", "high", "xhigh", "max"},
+	"supergrok":         {"low", "medium", "high", "xhigh"},
+	ExecutorAntigravity: {"none", "low", "medium", "high", "xhigh", "max"},
+	ExecutorClaudeCode:  {"low", "medium", "high", "xhigh", "max"},
 }
 
 // checkEffort rejects an effort the route does not accept, naming the line of the effort key.

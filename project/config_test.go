@@ -715,9 +715,9 @@ func TestBuildExecutorSelection(t *testing.T) {
 func TestBuildExecutorConfigurationErrors(t *testing.T) {
 	const head = "models:\n  "
 	for _, tt := range []struct{ name, text, want string }{
-		{"unknown executor", "build: {executor: codex, model: m, effort: e}", "line 2: models.build.executor must be native or claude-code"},
-		{"executor is not a string", "build: {executor: true, model: m, effort: e}", "line 2: models.build.executor must be native or claude-code"},
-		{"executor is empty", "build: {executor: , model: m, effort: e}", "line 2: models.build.executor must be native or claude-code"},
+		{"unknown executor", "build: {executor: codex, model: m, effort: e}", "line 2: models.build.executor must be native, claude-code or antigravity"},
+		{"executor is not a string", "build: {executor: true, model: m, effort: e}", "line 2: models.build.executor must be native, claude-code or antigravity"},
+		{"executor is empty", "build: {executor: , model: m, effort: e}", "line 2: models.build.executor must be native, claude-code or antigravity"},
 		{"claude-code forbids provider", "build: {executor: claude-code, provider: anthropic, model: m, effort: e}",
 			"line 2: models.build.provider is not allowed with executor claude-code"},
 		{"claude-code forbids base_url", "build: {executor: claude-code, base_url: 'http://localhost:1/v1', model: m, effort: e}",
@@ -726,7 +726,7 @@ func TestBuildExecutorConfigurationErrors(t *testing.T) {
 		{"claude-code needs an effort", "build: {executor: claude-code, model: m}", "line 2: models.build with executor claude-code must be {model, effort} non-blank strings"},
 		{"claude-code needs non-blank model", "build: {executor: claude-code, model: ' ', effort: e}", "line 2: models.build with executor claude-code must be {model, effort} non-blank strings"},
 		{"claude-code takes no other key", "build: {executor: claude-code, model: m, effort: e, sandbox: true}", "line 2: models.build with executor claude-code must be {model, effort} non-blank strings"},
-		{"review unknown executor", "review: {executor: codex, model: m, effort: e}", "line 2: models.review.executor must be native or claude-code"},
+		{"review unknown executor", "review: {executor: codex, model: m, effort: e}", "line 2: models.review.executor must be native, claude-code or antigravity"},
 		{"shape claude-code forbids provider", "shape: {executor: claude-code, provider: anthropic, model: m, effort: e}", "line 2: models.shape.provider is not allowed with executor claude-code"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -948,7 +948,7 @@ func TestLoadConfigMalformedLocalFile(t *testing.T) {
 		{"models yaml", "models:\n  build: [m\n", "", LocalModelsPath, []string{"line 2: unclosed ["}},
 		{"models root", "- a\n", "", LocalModelsPath, []string{"line 1: the file must be a mapping"}},
 		{"models required", "version: 1\n", "", LocalModelsPath, []string{"line 1: models is required", "line 1: unknown key version"}},
-		{"models first", "models: {build: {executor: nope, model: m, effort: high}}\n", "checks: [x\n", LocalModelsPath, []string{"line 1: models.build.executor must be native or claude-code"}},
+		{"models first", "models: {build: {executor: nope, model: m, effort: high}}\n", "checks: [x\n", LocalModelsPath, []string{"line 1: models.build.executor must be native, claude-code or antigravity"}},
 		{"checks yaml", "", "checks:\n  - name: vet\n    run: [nice\n", LocalChecksPath, []string{"line 3: unclosed ["}},
 		{"checks root", "", "- a\n", LocalChecksPath, []string{"line 1: the file must be a mapping"}},
 		{"unknown root key", "", "extra: 1\nchecks: []\n", LocalChecksPath, []string{"line 1: unknown key extra"}},
