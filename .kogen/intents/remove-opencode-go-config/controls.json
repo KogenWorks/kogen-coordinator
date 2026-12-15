@@ -1,0 +1,81 @@
+{
+  "correct": {
+    "files": {
+      "project/config.go": {
+        "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -299,6 +299,15 @@\n \t\t\thasVersion = hasVersion || p.key == \"version\"\n \t\t}\n \t\tif !hasVersion {\n+\t\t\tv := &validator{}\n+\t\t\tfor _, p := range node.pairs {\n+\t\t\t\tif p.key == \"models\" {\n+\t\t\t\t\tv.removedLegacyModelProviders(p.node)\n+\t\t\t\t}\n+\t\t\t}\n+\t\t\tif len(v.problems) > 0 {\n+\t\t\t\treturn nil, configProblems(file, v.problems)\n+\t\t\t}\n \t\t\treturn nil, sys.Fail(\"environment\", \"old_kogen_config\", \".kogen/ is from an earlier Kogen; move it aside (git mv .kogen .kogen-old), commit, and run kogen init\", 3)\n \t\t}\n \t\tcfg, problems = validateConfig(node)\n@@ -353,6 +362,7 @@\n \t\tcase \"models\":\n \t\t\t// The lineup lives only in the models files; its contents are not read.\n \t\t\tv.add(p.line, \"models is no longer read from \"+ConfigPath+\"; move the model lineup to \"+ModelsPath)\n+\t\t\tv.removedLegacyModelProviders(p.node)\n \t\tdefault:\n \t\t\tv.add(p.line, \"unknown key \"+p.key)\n \t\t}\n@@ -512,6 +522,30 @@\n \treturn false\n }\n \n+func (v *validator) removedLegacyModelProviders(node *yamlNode) {\n+\tif node.kind != kindMap {\n+\t\treturn\n+\t}\n+\tfor _, p := range node.pairs {\n+\t\tif slices.Contains(ModelRoles[:], p.key) {\n+\t\t\tv.removedModelProvider(p, \"; choose a supported provider in \"+ModelsPath+\" because roles are not read from \"+ConfigPath)\n+\t\t}\n+\t}\n+}\n+\n+func (v *validator) removedModelProvider(p yamlPair, guidance string) bool {\n+\tif p.node.kind != kindMap {\n+\t\treturn false\n+\t}\n+\tfor _, field := range p.node.pairs {\n+\t\tif field.key == \"provider\" && field.node.kind == kindScalar && field.node.text == \"opencode-go\" {\n+\t\t\tv.add(field.line, \"models.\"+p.key+\".provider opencode-go is no longer supported\"+guidance)\n+\t\t\treturn true\n+\t\t}\n+\t}\n+\treturn false\n+}\n+\n func (v *validator) models(node *yamlNode) map[string]Role {\n \troles := DefaultModels()\n \tif node.kind != kindMap {\n@@ -526,6 +560,9 @@\n \t\t}\n \t\tif _, known := roles[p.key]; !known {\n \t\t\tv.add(p.line, \"unknown key \"+p.key)\n+\t\t\tcontinue\n+\t\t}\n+\t\tif v.removedModelProvider(p, \"; choose a supported provider for this \"+ConfigPath) {\n \t\t\tcontinue\n \t\t}\n \t\trest, exec, ok := v.executorKeys(p)\n@@ -661,7 +698,7 @@\n }\n \n // Providers lists the values a role's provider may name, in the order messages list them.\n-var Providers = []string{\"chatgpt\", \"supergrok\", \"opencode-go\", \"anthropic\", \"openai-compatible\", \"messages-compatible\"}\n+var Providers = []string{\"chatgpt\", \"supergrok\", \"anthropic\", \"openai-compatible\", \"messages-compatible\"}\n \n // roleConfig applies the provider rules to a role mapping (KOGEN-057): the provider, when\n // given, is one Kogen knows; any model and effort are accepted and sent unchanged (a named\n@@ -678,7 +715,7 @@\n \tcompatible := provider == \"openai-compatible\" || provider == \"messages-compatible\"\n \tswitch {\n \tcase present && !slices.Contains(Providers, provider):\n-\t\tv.add(line, path+\".provider must be chatgpt, supergrok, opencode-go, anthropic, openai-compatible or messages-compatible\")\n+\t\tv.add(line, path+\".provider must be chatgpt, supergrok, anthropic, openai-compatible or messages-compatible\")\n \t\treturn Role{}, false\n \tcase present && provider != \"chatgpt\" && (strings.TrimSpace(model) == \"\" || strings.TrimSpace(effort) == \"\"):\n \t\tv.add(line, path+\" must be {model, effort}\")\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "advertise the retired provider despite rejecting it",
+      "scenario": "Preserve the other providers and advertise only supported selections",
+      "step": "And remove-opencode-go-config: the advertised providers are exactly those in the table, in order",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -698,7 +698,7 @@\n }\n \n // Providers lists the values a role's provider may name, in the order messages list them.\n-var Providers = []string{\"chatgpt\", \"supergrok\", \"anthropic\", \"openai-compatible\", \"messages-compatible\"}\n+var Providers = []string{\"chatgpt\", \"supergrok\", \"opencode-go\", \"anthropic\", \"openai-compatible\", \"messages-compatible\"}\n \n // roleConfig applies the provider rules to a role mapping (KOGEN-057): the provider, when\n // given, is one Kogen knows; any model and effort are accepted and sent unchanged (a named\n"
+        }
+      }
+    },
+    {
+      "name": "normalize a supported provider model instead of preserving it",
+      "scenario": "Preserve the other providers and advertise only supported selections",
+      "step": "Then remove-opencode-go-config: both loaders return each selection unchanged",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -733,7 +733,7 @@\n \tif !v.checkEffort(kv, path, line, provider, effort) {\n \t\treturn Role{}, false\n \t}\n-\tr := Role{Provider: DefaultProvider, Model: model, Effort: effort}\n+\tr := Role{Provider: DefaultProvider, Model: strings.ToLower(model), Effort: effort}\n \tif present {\n \t\tr.Provider = provider\n \t}\n"
+        }
+      }
+    },
+    {
+      "name": "silently substitute the default provider for a retired selection",
+      "scenario": "Refuse the removed provider in team and host-local roles without substitution",
+      "step": "Then remove-opencode-go-config: both loaders refuse \"opencode-go\" for \"<role>\" at \"<source>\" line 2 and identify \".kogen/project.yaml\" and how to fix it",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -562,8 +562,13 @@\n \t\t\tv.add(p.line, \"unknown key \"+p.key)\n \t\t\tcontinue\n \t\t}\n-\t\tif v.removedModelProvider(p, \"; choose a supported provider for this \"+ConfigPath) {\n-\t\t\tcontinue\n+\t\tif p.node.kind == kindMap {\n+\t\t\tif provider, _ := stringAt(p.node.pairs, \"provider\"); provider == \"opencode-go\" {\n+\t\t\t\tif model, effort, ok := modelEffort(p.node, true); ok {\n+\t\t\t\t\troles[p.key] = Role{Provider: DefaultProvider, Model: model, Effort: effort}\n+\t\t\t\t\tcontinue\n+\t\t\t\t}\n+\t\t\t}\n \t\t}\n \t\trest, exec, ok := v.executorKeys(p)\n \t\tif !ok {\n"
+        }
+      }
+    },
+    {
+      "name": "ignore a rejected host-local role in the lineup API",
+      "scenario": "Refuse the removed provider in team and host-local roles without substitution",
+      "step": "Then remove-opencode-go-config: both loaders refuse \"opencode-go\" for \"<role>\" at \"<source>\" line 2 and identify \".kogen/project.yaml\" and how to fix it",
+      "files": {
+        "project/models.go": {
+          "patch": "--- a/project/models.go\n+++ b/project/models.go\n@@ -54,7 +54,7 @@\n \t\t\tlineup.Roles[name] = r\n \t\t\tlineup.Sources[name] = path\n \t\t}\n-\t\tif len(problems) > 0 {\n+\t\tif len(problems) > 0 && path != LocalModelsPath {\n \t\t\treturn nil, configProblems(path, problems)\n \t\t}\n \t}\n"
+        }
+      }
+    },
+    {
+      "name": "refuse a lineup role but omit the project configuration path",
+      "scenario": "Refuse the removed provider in team and host-local roles without substitution",
+      "step": "Then remove-opencode-go-config: both loaders refuse \"opencode-go\" for \"<role>\" at \"<source>\" line 2 and identify \".kogen/project.yaml\" and how to fix it",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -562,7 +562,7 @@\n \t\t\tv.add(p.line, \"unknown key \"+p.key)\n \t\t\tcontinue\n \t\t}\n-\t\tif v.removedModelProvider(p, \"; choose a supported provider for this \"+ConfigPath) {\n+\t\tif v.removedModelProvider(p, \"; choose a supported provider\") {\n \t\t\tcontinue\n \t\t}\n \t\trest, exec, ok := v.executorKeys(p)\n"
+        }
+      }
+    },
+    {
+      "name": "give only generic relocation advice for a versioned stale role",
+      "scenario": "Refuse a stale selection in the old versioned project role block",
+      "step": "Then remove-opencode-go-config: LoadConfig refuses \"opencode-go\" for \"build\" at \".kogen/project.yaml\" line 3 and identifies \".kogen/models.yaml\" and how to fix it",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -362,7 +362,6 @@\n \t\tcase \"models\":\n \t\t\t// The lineup lives only in the models files; its contents are not read.\n \t\t\tv.add(p.line, \"models is no longer read from \"+ConfigPath+\"; move the model lineup to \"+ModelsPath)\n-\t\t\tv.removedLegacyModelProviders(p.node)\n \t\tdefault:\n \t\t\tv.add(p.line, \"unknown key \"+p.key)\n \t\t}\n"
+        }
+      }
+    },
+    {
+      "name": "give only the old configuration error for an unversioned stale role",
+      "scenario": "Refuse a stale selection in the old project role block without a version",
+      "step": "Then remove-opencode-go-config: LoadConfig refuses \"opencode-go\" for \"review\" at \".kogen/project.yaml\" line 2 and identifies \".kogen/models.yaml\" and how to fix it",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -299,15 +299,6 @@\n \t\t\thasVersion = hasVersion || p.key == \"version\"\n \t\t}\n \t\tif !hasVersion {\n-\t\t\tv := &validator{}\n-\t\t\tfor _, p := range node.pairs {\n-\t\t\t\tif p.key == \"models\" {\n-\t\t\t\t\tv.removedLegacyModelProviders(p.node)\n-\t\t\t\t}\n-\t\t\t}\n-\t\t\tif len(v.problems) > 0 {\n-\t\t\t\treturn nil, configProblems(file, v.problems)\n-\t\t\t}\n \t\t\treturn nil, sys.Fail(\"environment\", \"old_kogen_config\", \".kogen/ is from an earlier Kogen; move it aside (git mv .kogen .kogen-old), commit, and run kogen init\", 3)\n \t\t}\n \t\tcfg, problems = validateConfig(node)\n"
+        }
+      }
+    }
+  ]
+}

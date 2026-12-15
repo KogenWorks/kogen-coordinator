@@ -156,7 +156,7 @@ func elixirConfig(m map[string]any) map[string]any {
 	return m
 }
 
-var allowlistLine = regexp.MustCompile(`^line \d+: models\.(\w+): (supergrok|opencode-go|anthropic) supports `)
+var allowlistLine = regexp.MustCompile(`^line \d+: models\.(\w+): (supergrok|anthropic) supports `)
 
 // openModelSelection is main's expected configuration error under the one approved change to
 // configuration (KOGEN-057, intent go-core-migration "Open model selection"): the model and
@@ -171,7 +171,7 @@ func openModelSelection(want *goldenError) (*goldenError, bool) {
 			continue
 		}
 		lines = append(lines, strings.Replace(l, "must be chatgpt, supergrok, opencode-go or anthropic",
-			"must be chatgpt, supergrok, opencode-go, anthropic, openai-compatible or messages-compatible", 1))
+			"must be chatgpt, supergrok, anthropic, openai-compatible or messages-compatible", 1))
 	}
 	if dropped && len(lines) == 0 {
 		return nil, true
@@ -562,6 +562,15 @@ func TestDetectMatchesElixir(t *testing.T) {
 }
 
 func TestGoldenIsCurrent(t *testing.T) {
+	for _, path := range []string{"testdata/golden.json", "testdata/golden-gen.exs"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "opencode-go") {
+			t.Errorf("%s contains retired provider", path)
+		}
+	}
 	// A guard against an empty or truncated golden file.
 	g := loadGolden(t)
 	counts := map[string]int{"config": len(g.Config), "render": len(g.Render), "yaml": len(g.Yaml), "gherkin": len(g.Gherkin),

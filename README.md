@@ -22,8 +22,9 @@ Model roles live only in the models files: the team file `.kogen/models.yaml`
 (`project.ModelsPath`) and the host-local `.kogen/local/models.yaml` (`project.LocalModelsPath`).
 `.kogen/project.yaml` no longer accepts a `models:` key: `ParseConfig`, `LoadConfig` and
 `ReadableConfig`'s validation refuse it as `environment/project_config_invalid` (exit 3) with the
-file and `line N: models is no longer read from .kogen/project.yaml; move the model lineup to
-.kogen/models.yaml`, and there is no legacy read or migration. `ReadableConfig` returns the other
+file and a line diagnostic directing the operator to `.kogen/models.yaml`. An explicit retired
+`opencode-go` role instead identifies that role and asks for a supported provider in the lineup;
+there is no legacy read or migration. `ReadableConfig` returns the other
 keys it could read and `DefaultModels()` for the roles. `project.LoadConfig` takes every role from
 the files, later winning per whole role: `project.DefaultModels()`, then `.kogen/models.yaml` when
 it exists, then `.kogen/local/models.yaml` when it exists, as described under

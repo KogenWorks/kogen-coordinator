@@ -558,7 +558,6 @@ func TestProviderSelections(t *testing.T) {
 		// including the ones the old lists refused.
 		for _, c := range []struct{ provider, model, effort string }{
 			{"anthropic", "claude-invented", "high"}, {"anthropic", "claude-opus-5-5", "xhigh"}, {"anthropic", "claude-haiku-5-5", "low"},
-			{"opencode-go", "kimi-k3.1-pro", "xhigh"}, {"opencode-go", "glm-5", "low"}, {"opencode-go", "kimi-k3", "default"},
 			{"supergrok", "grok-4.20-0309-reasoning", "xhigh"}, {"supergrok", "grok-5", "low"},
 			{"chatgpt", "gpt-7-preview", "minimal"},
 		} {
@@ -568,7 +567,7 @@ func TestProviderSelections(t *testing.T) {
 			}
 		}
 		// A named provider other than ChatGPT still needs a non-blank model and effort.
-		for _, fields := range []string{"model: '', effort: high, provider: supergrok", "model: kimi-k3, effort: ' ', provider: opencode-go"} {
+		for _, fields := range []string{"model: '', effort: high, provider: supergrok", "model: kimi-k3, effort: ' ', provider: supergrok"} {
 			_, se := parse(fields)
 			want := "line 2: " + section + "." + role + " must be {model, effort}"
 			if se == nil || se.Exit != 3 || !slices.Equal(se.Lines, []string{want}) {
@@ -577,7 +576,7 @@ func TestProviderSelections(t *testing.T) {
 		}
 		for _, provider := range []string{"grok", "xai", "true", "null", "claude", "opencode", "openai", "ollama"} {
 			_, se := parse("model: grok-4.7, effort: low, provider: " + provider)
-			if se == nil || se.Exit != 3 || !slices.Equal(se.Lines, []string{"line 2: " + section + "." + role + ".provider must be chatgpt, supergrok, opencode-go, anthropic, openai-compatible or messages-compatible"}) {
+			if se == nil || se.Exit != 3 || !slices.Equal(se.Lines, []string{"line 2: " + section + "." + role + ".provider must be chatgpt, supergrok, anthropic, openai-compatible or messages-compatible"}) {
 				t.Errorf("%s.%s provider %s: %+v", section, role, provider, se)
 			}
 		}
@@ -618,7 +617,6 @@ func TestProviderSelections(t *testing.T) {
 			{"provider: openai-compatible, model: m, effort: default, base_url: 'localhost:11434'", ".base_url must be an http:// or https:// URL"},
 			{"provider: openai-compatible, model: m, effort: default, base_url: 'http://h/v1?x=1'", ".base_url must be an http:// or https:// URL"},
 			{"provider: openai-compatible, model: m, effort: default, base_url: 3", ".base_url must be an http:// or https:// URL"},
-			{"provider: opencode-go, model: kimi-k3, effort: high, base_url: 'http://localhost:1/v1'", ".base_url is only for provider openai-compatible or messages-compatible"},
 			{"model: gpt-6.1-sol, effort: high, base_url: 'http://localhost:1/v1'", ".base_url is only for provider openai-compatible or messages-compatible"},
 		} {
 			_, se := parse(c.fields)
@@ -656,8 +654,6 @@ func TestEffortPerRoute(t *testing.T) {
 		{"executor: claude-code, model: m", "turbo", false, "low, medium, high, xhigh, max"},
 		{"model: m", "whatever", true, ""},
 		{"model: m", "ultra", false, "any effort except ultra"},
-		{"provider: opencode-go, model: m", "default", true, ""},
-		{"provider: opencode-go, model: m", "ultra", false, "any effort except ultra"},
 		{"provider: openai-compatible, base_url: 'http://h/v1', model: m", "ultra", false, "any effort except ultra"},
 		{"provider: messages-compatible, base_url: 'http://h/v1', model: m", "ultra", false, "any effort except ultra"},
 	} {

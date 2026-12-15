@@ -36,6 +36,12 @@ They all resolve kogen-coordinator at `c4a49a4`, whose exported production code 
 
 Each item is asserted so that changing it fails the suite.
 
+- `TestRetiredModelsProvider`: both loaders refuse an explicit `opencode-go` role in either lineup as `environment/project_config_invalid` (exit 3), with no result, the invalid file and an actionable role-specific diagnostic referencing `.kogen/project.yaml`. The role wire shape and supported routes remain unchanged. A retired legacy role in `.kogen/project.yaml` is refused with guidance to choose a supported provider in `.kogen/models.yaml`; legacy roles are never adopted.
+
+### Paired adoption for issue 80024e37-9856-4734-a908-c7462f6901eb
+
+Outstanding before adoption: pair a coordinator revision containing this change with consumer pins and supported-route fixtures, including Build review retry/custody fixtures. Assemble umbrella `kogen` (`cli/`) with those paired versions, run its consumer and CLI checks, and exercise both retired and supported configuration fixtures through the assembled CLI without a provider call. The CLI owner must retire its own catalog, help, login, completion and example presets. The inventory above is historical; the shaping inventory identified umbrella `2f8fd88`, not an assembled or released version. No paired revisions or assembly result have been established in this checkout.
+
 - `models-lineup`, `TestModelsLineup` and `TestModelsValidation`: the team and local paths (the one place model roles are written), defaults, whole-role overrides, source paths, file immutability and role validation.
 - `config-local-overlay`, `TestConfigLocalOverlay`, `TestModelsBaselineHash`: `LoadConfig` takes every model role from the models files only (the defaults, then `.kogen/models.yaml`, then `.kogen/local/models.yaml`, each role a file names replacing the whole role) and applies `project.LocalChecksPath` (`.kogen/local/checks.yaml`, per-name `Run` replacement in the committed names and order) over `.kogen/project.yaml`; a malformed local file is `environment/project_config_invalid` (exit 3) with its absolute path and `line N:` lines and no Config; no file is written; the local files stay outside the approval baseline and the team file joins it when present.
 - `config-path`, `TestConfigPathAndLoad`: `project.ConfigPath` is `.kogen/project.yaml` and `LoadConfig` reads the file written there; its roles come from `.kogen/models.yaml`. 

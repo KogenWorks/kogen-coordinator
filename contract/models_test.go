@@ -89,6 +89,31 @@ func TestModelsValidation(t *testing.T) {
 	}
 }
 
+func TestRetiredModelsProvider(t *testing.T) {
+	for _, path := range []string{project.ModelsPath, project.LocalModelsPath} {
+		for _, role := range []string{"shape", "build", "review"} {
+			for _, fields := range []string{"provider: opencode-go, model: m, effort: high", "provider: opencode-go", "executor: claude-code, provider: opencode-go, model: m, effort: max"} {
+				t.Run(path+"/"+role+"/"+fields, func(t *testing.T) {
+					root := t.TempDir()
+					writeFile(t, root, project.ConfigPath, "version: 1\n")
+					writeFile(t, root, project.ModelsPath, "models: {}\n")
+					writeFile(t, root, path, "models:\n  "+role+": {"+fields+"}\n")
+					lineup, err := project.LoadModels(root)
+					e := wantSysError(t, err, "environment", "project_config_invalid", 3)
+					if lineup != nil || e.Detail != path || len(e.Lines) != 1 || !strings.Contains(e.Lines[0], "line 2: models."+role+".provider opencode-go is no longer supported; choose a supported provider") || !strings.Contains(e.Lines[0], project.ConfigPath) {
+						t.Fatalf("lineup refusal: %+v %+v", lineup, e)
+					}
+					cfg, err := project.LoadConfig(root)
+					e = wantSysError(t, err, "environment", "project_config_invalid", 3)
+					if cfg != nil || e.Detail != filepath.Join(root, path) || len(e.Lines) != 1 || !strings.Contains(e.Lines[0], "models."+role+".provider opencode-go is no longer supported") {
+						t.Fatalf("config refusal: %+v %+v", cfg, e)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestModelsBaselineHash(t *testing.T) {
 	root := t.TempDir()
 	paths, err := project.Baseline(root, "missing", &project.Config{})

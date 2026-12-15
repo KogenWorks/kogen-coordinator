@@ -1,0 +1,20 @@
+{
+  "good": {
+    "Returned": false, "Roles": null,
+    "Error": {"Class":"environment", "Reason":"project_config_invalid", "Exit":3, "Detail":".kogen/local/models.yaml", "Lines":["line 2: models.build.provider opencode-go was removed; choose a supported provider for this .kogen/project.yaml"]}
+  },
+  "bad": [
+    {
+      "problem":"returned configuration or roles",
+      "result":{"Returned":true, "Roles":{"build":{"Provider":"chatgpt"}}, "Error":{"Class":"environment", "Reason":"project_config_invalid", "Exit":3, "Detail":".kogen/local/models.yaml", "Lines":["line 2: models.build.provider opencode-go was removed; choose a supported provider for this .kogen/project.yaml"]}}
+    },
+    {
+      "problem":"expected removal diagnostic for models.build.provider opencode-go at line 2",
+      "result":{"Returned":false, "Roles":null, "Error":{"Class":"environment", "Reason":"project_config_invalid", "Exit":3, "Detail":".kogen/local/models.yaml", "Lines":["line 2: models.review.provider opencode-go was removed; choose a supported provider for this .kogen/project.yaml", "line 2: models.build.provider value invalid; choose a supported provider for this .kogen/project.yaml"]}}
+    },
+    {
+      "problem":"expected an action to select a supported provider and a reference to .kogen/project.yaml",
+      "result":{"Returned":false, "Roles":null, "Error":{"Class":"environment", "Reason":"project_config_invalid", "Exit":3, "Detail":".kogen/local/models.yaml", "Lines":["line 2: models.build.provider opencode-go was removed; choose a supported provider"]}}
+    }
+  ]
+}

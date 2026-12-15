@@ -294,6 +294,9 @@ func ParseConfig(text, file string) (*Config, error) {
 	case probs != nil:
 		problems = probs
 	case node.kind == kindMap:
+		if retired := retiredLegacyRoles(node); len(retired) > 0 {
+			return nil, configProblems(file, retired)
+		}
 		hasVersion := false
 		for _, p := range node.pairs {
 			hasVersion = hasVersion || p.key == "version"
@@ -309,6 +312,25 @@ func ParseConfig(text, file string) (*Config, error) {
 		return nil, configProblems(file, problems)
 	}
 	return cfg, nil
+}
+
+func retiredLegacyRoles(node *yamlNode) []problem {
+	var problems []problem
+	for _, block := range node.pairs {
+		if block.key != "models" || block.node.kind != kindMap {
+			continue
+		}
+		for _, role := range block.node.pairs {
+			if !slices.Contains(ModelRoles[:], role.key) || role.node.kind != kindMap {
+				continue
+			}
+			provider, present := stringAt(role.node.pairs, "provider")
+			if present && provider == "opencode-go" {
+				problems = append(problems, problem{role.line, "models." + role.key + ".provider opencode-go is no longer supported; choose a supported provider when placing the role in " + ModelsPath})
+			}
+		}
+	}
+	return problems
 }
 
 func configProblems(file string, problems []problem) error {
@@ -528,6 +550,13 @@ func (v *validator) models(node *yamlNode) map[string]Role {
 			v.add(p.line, "unknown key "+p.key)
 			continue
 		}
+		if p.node.kind == kindMap {
+			provider, present := stringAt(p.node.pairs, "provider")
+			if present && provider == "opencode-go" {
+				v.add(p.line, "models."+p.key+".provider opencode-go is no longer supported; choose a supported provider in this lineup for .kogen/project.yaml")
+				continue
+			}
+		}
 		rest, exec, ok := v.executorKeys(p)
 		if !ok {
 			continue
@@ -661,7 +690,7 @@ func modelEffort(node *yamlNode, nonBlank bool) (model, effort string, ok bool) 
 }
 
 // Providers lists the values a role's provider may name, in the order messages list them.
-var Providers = []string{"chatgpt", "supergrok", "opencode-go", "anthropic", "openai-compatible", "messages-compatible"}
+var Providers = []string{"chatgpt", "supergrok", "anthropic", "openai-compatible", "messages-compatible"}
 
 // roleConfig applies the provider rules to a role mapping (KOGEN-057): the provider, when
 // given, is one Kogen knows; any model and effort are accepted and sent unchanged (a named
@@ -678,7 +707,7 @@ func (v *validator) roleConfig(kv []yamlPair, path string, line int, model, effo
 	compatible := provider == "openai-compatible" || provider == "messages-compatible"
 	switch {
 	case present && !slices.Contains(Providers, provider):
-		v.add(line, path+".provider must be chatgpt, supergrok, opencode-go, anthropic, openai-compatible or messages-compatible")
+		v.add(line, path+".provider must be chatgpt, supergrok, anthropic, openai-compatible or messages-compatible")
 		return Role{}, false
 	case present && provider != "chatgpt" && (strings.TrimSpace(model) == "" || strings.TrimSpace(effort) == ""):
 		v.add(line, path+" must be {model, effort}")
