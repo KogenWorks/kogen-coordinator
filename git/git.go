@@ -682,12 +682,6 @@ func (r *Repo) Tracked() ([]string, error) {
 	return splitNUL(out), err
 }
 
-// Unignored lists tracked files and untracked files that are not ignored (VER-10).
-func (r *Repo) Unignored() ([]string, error) {
-	out, err := r.ok(nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-	return splitNUL(out), err
-}
-
 // Ignored returns those of paths that Git ignores, by the ignore rules alone (also for
 // tracked files).
 func (r *Repo) Ignored(paths ...string) ([]string, error) {

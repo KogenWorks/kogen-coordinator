@@ -45,11 +45,6 @@ func kinfoProc(pid int) ([]byte, error) {
 	return buf[:size], nil
 }
 
-func osStartTime(pid int) (int64, error) {
-	o, err := osProcess(pid)
-	return o.start, err
-}
-
 // osProcess reads the uid, name and start of pid from its kinfo_proc.
 func osProcess(pid int) (procObservation, error) {
 	buf, err := kinfoProc(pid)

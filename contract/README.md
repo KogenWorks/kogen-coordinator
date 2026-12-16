@@ -57,7 +57,6 @@ Outstanding before adoption: pair a coordinator revision containing this change 
 - `baseline-order` and `protect-glob`, `TestBaselineOrderAndProtectGlobs`: the order of the baseline and the `protect` patterns; `.kogen/models.yaml` is listed (right after `.kogen/project.yaml`) only when the project has it or a `protect` pattern lists it.
 - `rules-api` and `rules-fixture`, `TestRulesAPI` and `TestRulesConsumerFixture`: the exported API of package `rules` (`ConfigPath`, `RequestTimeout`, `LoadConfig`, `Load`, `Options`, `Snapshot` and its JSON tags, `Rule`, `Error` classes) and the offline consumer fixture `rules/testdata/consumer/{response,snapshot}.json`.
 - `intent-paths`, `TestIntentPaths`: the paths under `.kogen/intents/<slug>`.
-- `build-edits`, `TestBuildEditsLeaveOutTheApprovedIntent`: `project.OwnedByIntent` (under `.kogen/intents/<slug>/` or `.kogen/models/<slug>/`, byte-exact prefix) and `project.BuildEdits`, a Build's edit list: the tree diff in order without the approved Intent's own paths.
 - `model-line` and `model-none`, `TestParseModelSpec`: the Model line.
 - `intent-lint`, `intent-title-limit` and `tests-layers`, `TestCheckIntent`: the lint error, the 50-character title limit and the five test layers.
 - `stages-invalid`, `TestParseStages`: the `## Stages` plan and its error text.
@@ -104,8 +103,8 @@ plain-Git acceptance fixtures to publish, resolve, record and resume.
   unknown or duplicate claims; `ReplayResults` requires a real successful replay whose observed
   result equals the witness expectation. A missing witness or an incorrect real result refuses at
   the named path and check even when the other layers pass.
-- **Portable evidence and fresh consumption.** `EncodeReplayEvidence`/`DecodeReplayEvidence` and
-  `WriteReplayEvidence`/`LoadReplayEvidence` carry a version-1 UTF-8 JSON manifest with relative
+- **Portable evidence and fresh consumption.** `EncodeReplayEvidence`, `DecodeReplayEvidence` and
+  `WriteReplayEvidence` carry a version-1 UTF-8 JSON manifest with relative
   artifact names and lowercase SHA-256 references; unknown versions, duplicate identities and
   missing or inconsistent references are refused. `ValidateReplayReferences` recomputes every
   artifact digest from the retained evidence directory (outside the candidate). `ResumeReplay`

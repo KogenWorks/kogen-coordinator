@@ -457,9 +457,13 @@ func TestReplayEvidenceValidation(t *testing.T) {
 	f := newReplayFx(t)
 	e, artifacts := f.evidence(t)
 	f.save(t, e, artifacts)
-	loaded, err := project.LoadReplayEvidence(f.evidenceDir)
+	manifest, err := os.ReadFile(filepath.Join(f.evidenceDir, project.ReplayManifestName))
 	if err != nil {
-		t.Fatalf("load: %v", err)
+		t.Fatalf("read manifest: %v", err)
+	}
+	loaded, err := project.DecodeReplayEvidence(manifest)
+	if err != nil {
+		t.Fatalf("decode manifest: %v", err)
 	}
 	if ref := project.ValidateReplayReferences(f.evidenceDir, loaded); ref != nil {
 		t.Fatalf("references refused: %v", ref)
@@ -469,6 +473,8 @@ func TestReplayEvidenceValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantRefusal(t, project.ValidateReplayReferences(f.evidenceDir, loaded), "evidence", []string{})
+	// Restore the tampered artifact so the missing-artifact check stands alone.
+	f.save(t, e, artifacts)
 	// A missing artifact refuses the evidence.
 	if err := os.Remove(filepath.Join(f.evidenceDir, "model.log")); err != nil {
 		t.Fatal(err)

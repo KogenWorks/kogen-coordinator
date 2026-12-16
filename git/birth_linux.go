@@ -10,15 +10,6 @@ import (
 // clockTicks is the kernel's USER_HZ, the unit of field 22 of /proc/<pid>/stat.
 const clockTicks = 100
 
-// osStartTime is the start of pid: btime of /proc/stat plus the starttime of /proc/<pid>/stat.
-func osStartTime(pid int) (int64, error) {
-	stat, err := readProcStat(pid)
-	if err != nil {
-		return 0, err
-	}
-	return startFromStat(pid, stat)
-}
-
 // osProcess reads the uid, name and start of pid from /proc.
 func osProcess(pid int) (procObservation, error) {
 	stat, err := readProcStat(pid)

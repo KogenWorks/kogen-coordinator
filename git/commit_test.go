@@ -40,7 +40,7 @@ func TestCommitMessageFormat(t *testing.T) {
 func TestCommitLandsTheReviewedTree(t *testing.T) {
 	f, spec := candidate(t)
 	s, _ := f.session()
-	indexBefore := must(f.IndexBytes())
+	indexBefore := must(os.ReadFile(must(f.IndexPath())))
 	f.write(t, "ignored-later.txt", "not in the reviewed tree\n") // appears after the snapshot
 	head, err := f.Commit(s, spec)
 	if err != nil {
@@ -54,7 +54,7 @@ func TestCommitLandsTheReviewedTree(t *testing.T) {
 	equal(t, "author", strings.TrimSpace(f.log(t, "%an <%ae> / %cn <%ce>")), "Fixture <fixture@example.invalid> / Fixture <fixture@example.invalid>")
 	assertNothingAt(t, spec.MessageFile)
 	equal(t, "one commit", strings.TrimSpace(f.git(t, "rev-list", "--count", spec.Start+"..HEAD")), "1")
-	equal(t, "index", bytes.Equal(must(f.IndexBytes()), indexBefore), false)
+	equal(t, "index", bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), indexBefore), false)
 	// The file added after the snapshot is not in the commit and stays in the work tree.
 	equal(t, "status", f.git(t, "status", "--porcelain"), "?? ignored-later.txt\n")
 }
@@ -471,7 +471,7 @@ func TestCommitMsgHookThatStagesIsUndoneByIndexRestore(t *testing.T) {
 			f.git(t, "commit", "-qm", "app")
 			backup := filepath.Join(t.TempDir(), "index-at-start")
 			noErr(t, f.SaveIndex(backup))
-			before := must(f.IndexBytes())
+			before := must(os.ReadFile(must(f.IndexPath())))
 			f.hook(t, "commit-msg", fmt.Sprintf("printf 'hook edit\\n' > app.txt\ngit add app.txt\nexit %d\n", exit))
 			s, _ := f.session()
 			err := f.CheckCommitMsg(s, "T", "s")
@@ -483,7 +483,7 @@ func TestCommitMsgHookThatStagesIsUndoneByIndexRestore(t *testing.T) {
 			}
 			equal(t, "hook staged its edit", f.git(t, "diff", "--cached", "--name-only"), "app.txt\n")
 			noErr(t, f.RestoreIndex(backup))
-			if !bytes.Equal(must(f.IndexBytes()), before) {
+			if !bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), before) {
 				t.Fatal("the index is not what it was")
 			}
 			equal(t, "edit stays in the work tree", string(must(os.ReadFile(filepath.Join(f.Dir, "app.txt")))), "hook edit\n")

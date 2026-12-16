@@ -29,10 +29,10 @@ func TestTreeEntriesChangedAndDiff(t *testing.T) {
 	f.write(t, "README.md", "readme\nmore\n")
 	f.write(t, "run.sh", "#!/bin/sh\n")
 	chmod(t, filepath.Join(f.Dir, "run.sh"), 0o755)
-	indexBefore := must(f.IndexBytes())
+	indexBefore := must(os.ReadFile(must(f.IndexPath())))
 
 	tree := must(f.Tree(start, []string{".kogen/intents/other"}))
-	if !bytes.Equal(must(f.IndexBytes()), indexBefore) {
+	if !bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), indexBefore) {
 		t.Fatal("Tree changed the user's index")
 	}
 	equal(t, "Head", f.Head(), start)
@@ -69,9 +69,6 @@ func TestTreeEntriesChangedAndDiff(t *testing.T) {
 	}
 	equal(t, "Diff without paths", must(f.Diff(start, tree, nil)), "")
 	equal(t, "Diff of a glob is literal", must(f.Diff(start, tree, []string{"*.txt"})), "")
-	if all := must(f.DiffAll(start, tree)); !strings.Contains(all, "diff --git a/README.md b/README.md") || !strings.Contains(all, "+more") {
-		t.Fatalf("DiffAll:\n%s", all)
-	}
 }
 
 // kogen-verification verify/readiness.go materializes the candidate and verify/run.go asks which
@@ -144,7 +141,7 @@ func TestRestoreTreePutsBackTheDifferingPaths(t *testing.T) {
 	f.git(t, "add", ".")
 	f.git(t, "commit", "-qm", "reviewed")
 	green := must(f.Resolve("HEAD^{tree}"))
-	head, index := f.Head(), must(f.IndexBytes())
+	head, index := f.Head(), must(os.ReadFile(must(f.IndexPath())))
 
 	f.write(t, "README.md", "edited\n")
 	if err := os.Remove(filepath.Join(f.Dir, "dir", "gone.txt")); err != nil {
@@ -174,7 +171,7 @@ func TestRestoreTreePutsBackTheDifferingPaths(t *testing.T) {
 		t.Fatalf("the folders of the added file stayed: %v", err)
 	}
 	equal(t, "HEAD", f.Head(), head)
-	if !bytes.Equal(must(f.IndexBytes()), index) {
+	if !bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), index) {
 		t.Fatal("RestoreTree changed the index")
 	}
 	equal(t, "a second restore", len(must(f.RestoreTree(green, green))), 0)
@@ -187,7 +184,7 @@ func TestIndexCustody(t *testing.T) {
 	f.write(t, "user-staged.txt", "staged by the user\n")
 	f.git(t, "add", "user-staged.txt")
 	equal(t, "IndexPath", must(f.IndexPath()), filepath.Join(must(f.GitDir()), "index"))
-	before := must(f.IndexBytes())
+	before := must(os.ReadFile(must(f.IndexPath())))
 	backup := filepath.Join(t.TempDir(), "index-at-start")
 	if err := f.SaveIndex(backup); err != nil {
 		t.Fatal(err)
@@ -203,7 +200,7 @@ func TestIndexCustody(t *testing.T) {
 	if err := f.RestoreIndex(backup); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(must(f.IndexBytes()), before) {
+	if !bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), before) {
 		t.Fatal("RestoreIndex did not put the index back")
 	}
 	equal(t, "staged again", f.git(t, "diff", "--cached", "--name-only"), "user-staged.txt\n")
@@ -218,12 +215,12 @@ func TestIndexCustody(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.git(t, "status", "--porcelain")
-	refreshed := must(f.IndexBytes())
+	refreshed := must(os.ReadFile(must(f.IndexPath())))
 	equal(t, "ObjectFormat", must(f.ObjectFormat()), "sha1")
 	equal(t, "StagedEquivalent after a refresh", git.StagedEquivalent(before, refreshed, "sha1"), true)
 	f.git(t, "add", "README.md")
 	f.write(t, "README.md", "changed\n")
 	f.git(t, "add", "README.md")
-	equal(t, "StagedEquivalent after another staging", git.StagedEquivalent(before, must(f.IndexBytes()), "sha1"), false)
+	equal(t, "StagedEquivalent after another staging", git.StagedEquivalent(before, must(os.ReadFile(must(f.IndexPath()))), "sha1"), false)
 	equal(t, "StagedEquivalent of damaged bytes", git.StagedEquivalent(before[:len(before)-1], before, "sha1"), false)
 }

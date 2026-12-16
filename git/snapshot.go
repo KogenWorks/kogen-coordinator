@@ -56,28 +56,17 @@ func (r *Repo) Changed(a, b string) ([]string, error) {
 }
 
 // Diff is the unified diff between two trees limited to paths, taken literally. No paths
-// is an empty diff; DiffAll is the whole diff.
+// is an empty diff.
 func (r *Repo) Diff(a, b string, paths []string) (string, error) {
 	if len(paths) == 0 {
 		return "", nil
 	}
-	spec := []string{"--"}
-	for _, p := range paths {
-		spec = append(spec, ":(literal)"+p)
-	}
-	return r.diff(a, b, spec)
-}
-
-// DiffAll is the unified diff between two trees.
-func (r *Repo) DiffAll(a, b string) (string, error) { return r.diff(a, b, nil) }
-
-func (r *Repo) diff(a, b string, spec []string) (string, error) {
 	if err := errors.Join(checkRev(a), checkRev(b)); err != nil {
 		return "", err
 	}
-	args := append([]string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", a, b}, spec...)
-	if spec == nil {
-		args = append(args, "--")
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", a, b, "--"}
+	for _, p := range paths {
+		args = append(args, ":(literal)"+p)
 	}
 	return r.ok(nil, args...)
 }

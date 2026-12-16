@@ -166,30 +166,13 @@ for example `git status --porcelain timed out after 1.5s`. The text never contai
 values, stdout or stderr. `Run` and `RunEnv` also return `Result{Status: -1}`. A timed-out
 `Commit` undoes a commit that landed anyway; `CommitPaths` unstages its paths. `Open` returns
 the timeout rather than `environment/not_a_git_repo`. Lock files a killed Git leaves behind
-(for example `index.lock`) are not cleaned up. A process start time (the Build lock owner's
-birth and the legacy owner judgment in `git/lock.go`) is not a Git command: it is read from the
+(for example `index.lock`) are not cleaned up. A process start time (used by the legacy owner judgment in `git/lock.go`) is not a Git command: it is read from the
 operating system (the `/proc` files on Linux, `sysctl` on macOS), with `ps` as a fallback bounded
 to 5 seconds, whose timeout reads `ps -p <pid> timed out after 5s`.
 
 The seam is `git.OverrideTimeouts(command, commit)`: until the returned `restore` is called,
 the bounds of every Repo in the process are the given positive durations. No setting or
 configuration key changes them.
-
-## Run records
-
-`durable.RunStore` keeps one JSON record per run ID at `<root>/<id>.json`. `Append` and `Finish`
-serialize the read, change and replace of a record per run ID across goroutines and processes
-with an exclusive advisory `flock` on the lock file `<root>/<id>.lock`, next to the record. The
-lock file is created when missing, never removed and not listed by `List`; the kernel drops the
-lock when its holder ends in any way, so a lock file left by a dead process never blocks. Records
-of different run IDs never wait for each other. `Read` takes no lock.
-
-A call that has not obtained the lock within `durable.RunLockWait` (10 seconds) returns, without
-reading or writing the record, the error `run record "<id>": lock still held after <wait>`, for
-example `run record "held": lock still held after 300ms`. The seam is
-`durable.OverrideRunLockWait(wait)`: until the returned `restore` is called, every `RunStore` in
-the process waits at most the given positive duration. No setting or configuration key changes
-the wait.
 
 ## Getting started
 

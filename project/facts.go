@@ -54,31 +54,6 @@ func checkoutID(gitDir string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// OwnerFacts names the process that holds a Build lock: its pid, its start time in the text
-// `ps -o lstart=` prints and the lock's owner token (nil when no lock is held).
-type OwnerFacts struct {
-	PID   int     `json:"pid"`
-	Birth string  `json:"birth"`
-	Token *string `json:"token"`
-}
-
-// Owner describes this process as the owner of the Build lock whose unique token is
-// token; an empty token records no lock. The birth is read from the operating system, with
-// `ps` as a bounded fallback, in the `ps -o lstart=` text, which together with the pid tells
-// a live owner from a reused pid.
-func Owner(token string) (OwnerFacts, error) {
-	pid := os.Getpid()
-	birth, err := kgit.ProcessBirth(pid)
-	if err != nil {
-		return OwnerFacts{}, err
-	}
-	o := OwnerFacts{PID: pid, Birth: birth}
-	if token != "" {
-		o.Token = &token
-	}
-	return o, nil
-}
-
 // packageFacts is `.kogen/local/packages/<slug>.json`.
 type packageFacts struct {
 	CheckoutID   string   `json:"checkout_id"`

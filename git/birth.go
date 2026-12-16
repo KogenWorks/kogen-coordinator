@@ -47,39 +47,12 @@ func psTimeout() time.Duration {
 // process outside the group still holds it.
 const psWaitDelay = time.Second
 
-// birthLayout is the layout of `LC_ALL=C ps -o lstart=`.
-const birthLayout = "Mon Jan _2 15:04:05 2006"
-
 // procObservation is what the operating system tells about a process: its effective uid, its
 // name and its start time in whole seconds since the epoch.
 type procObservation struct {
 	uid   int
 	name  string
 	start int64
-}
-
-// ProcessBirth returns the start time of process pid in the text `LC_ALL=C ps -p <pid> -o
-// lstart=` prints (Go layout "Mon Jan _2 15:04:05 2006" in time.Local, whole seconds). It is
-// read from the operating system (the /proc files on Linux, sysctl on macOS); `ps`, bounded to
-// 5 seconds, is only the fallback.
-func ProcessBirth(pid int) (string, error) {
-	start, osErr := osStartTime(pid)
-	if osErr == nil {
-		return formatBirth(start), nil
-	}
-	out, psErr := runPS(pid, "lstart=")
-	if psErr == nil {
-		birth := strings.TrimSpace(string(out))
-		if _, err := time.ParseInLocation(birthLayout, birth, time.Local); err == nil {
-			return birth, nil
-		}
-		psErr = psFailure(pid, errors.New("unparsable output"))
-	}
-	return "", fmt.Errorf("process %d start time could not be read: %v; %v", pid, osErr, psErr)
-}
-
-func formatBirth(start int64) string {
-	return time.Unix(start, 0).In(time.Local).Format(birthLayout)
 }
 
 func psFailure(pid int, cause error) error {

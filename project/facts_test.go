@@ -6,11 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -158,50 +156,6 @@ func TestCheckoutFailsOutsideARepositoryAndForMissingDirectories(t *testing.T) {
 	}
 	if _, err := Checkout(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("a missing directory has no checkout")
-	}
-}
-
-func TestOwnerNamesThisProcessAndLockToken(t *testing.T) {
-	// The birth is the `ps` text with the real PATH and with no `ps` on PATH.
-	want, err := exec.Command("ps", "-p", strconv.Itoa(os.Getpid()), "-o", "lstart=").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Run("no-ps", func(t *testing.T) {
-		t.Setenv("PATH", t.TempDir())
-		o, err := Owner("tok-1")
-		if err != nil || o.Birth != strings.TrimSpace(string(want)) || o.PID != os.Getpid() || o.Token == nil || *o.Token != "tok-1" {
-			t.Fatalf("owner %+v, %v; ps says %q", o, err, want)
-		}
-	})
-	o, err := Owner("tok-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if o.PID != os.Getpid() || o.Token == nil || *o.Token != "tok-1" {
-		t.Fatalf("owner %+v", o)
-	}
-	// `ps -o lstart=` prints e.g. "Thu Oct 22 16:48:03 2026".
-	if o.Birth == "" || o.Birth != strings.TrimSpace(string(want)) || len(strings.Fields(o.Birth)) != 5 {
-		t.Errorf("birth %q, ps says %q", o.Birth, want)
-	}
-	b, err := EncodeJSON(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := `{"birth":` + strconv.Quote(o.Birth) + `,"pid":` + strconv.Itoa(o.PID) + `,"token":"tok-1"}`; string(b) != want {
-		t.Errorf("owner JSON %s, want %s", b, want)
-	}
-
-	none, err := Owner("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if none.Token != nil {
-		t.Errorf("no lock must record a null token: %+v", none)
-	}
-	if b, _ := EncodeJSON(none); !strings.Contains(string(b), `"token":null`) {
-		t.Errorf("no-lock owner JSON %s", b)
 	}
 }
 

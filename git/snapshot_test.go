@@ -178,13 +178,13 @@ func TestTreeIsBuiltInAPrivateIndexAndExcludesOtherIntents(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.Dir, "staged.txt")); err != nil {
 		t.Fatal(err)
 	}
-	indexBefore := must(f.IndexBytes())
+	indexBefore := must(os.ReadFile(must(f.IndexPath())))
 
 	tree := must(f.Tree(start, []string{".kogen/intents/other"}))
 
 	listed := must(f.OK("ls-tree", "-r", "--name-only", "-z", tree))
 	sameSet(t, "tree", splitNUL(listed), []string{"README.md", ".kogen/intents/mine/INTENT.md", "src/app.go"})
-	if !bytes.Equal(must(f.IndexBytes()), indexBefore) {
+	if !bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), indexBefore) {
 		t.Fatal("the user's index changed")
 	}
 	// The tree equals what the plain tracked-plus-unignored listing says, minus exclusions.
@@ -210,12 +210,6 @@ func TestChangedAndDiff(t *testing.T) {
 	sameSet(t, "no rename detection", must(f.Changed(start, tree)), []string{"README.md", "RENAMED.md", "a b.txt"})
 	equal(t, "same", len(must(f.Changed(tree, tree))), 0)
 
-	all := must(f.DiffAll(start, tree))
-	for _, want := range []string{"diff --git a/a b.txt b/a b.txt", "+one", "diff --git a/README.md b/README.md"} {
-		if !strings.Contains(all, want) {
-			t.Fatalf("diff lacks %q:\n%s", want, all)
-		}
-	}
 	one := must(f.Diff(start, tree, []string{"a b.txt"}))
 	if !strings.Contains(one, "+one") || strings.Contains(one, "README") {
 		t.Fatalf("literal diff:\n%s", one)
@@ -326,7 +320,7 @@ func TestRestoreTreePutsBackExactlyTheDifferingPaths(t *testing.T) {
 	if current == green {
 		t.Fatal("the edits changed nothing")
 	}
-	head, index := f.Head(), must(f.IndexBytes())
+	head, index := f.Head(), must(os.ReadFile(must(f.IndexPath())))
 
 	got := must(f.RestoreTree(current, green))
 	changes := map[string]string{}
@@ -358,7 +352,7 @@ func TestRestoreTreePutsBackExactlyTheDifferingPaths(t *testing.T) {
 	}
 	equal(t, "ignored output", f.read(t, "build.log"), "ignored output\n")
 	equal(t, "HEAD", f.Head(), head)
-	if !bytes.Equal(must(f.IndexBytes()), index) {
+	if !bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), index) {
 		t.Fatal("the index changed")
 	}
 	// Nothing differs any more: a second restore is a no-op.

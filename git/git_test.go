@@ -164,7 +164,7 @@ func TestOperationInProgress(t *testing.T) {
 	}
 }
 
-func TestTrackedUnignoredIgnored(t *testing.T) {
+func TestTrackedAndIgnored(t *testing.T) {
 	f := newFixture(t)
 	f.write(t, ".gitignore", "build/\n")
 	f.write(t, "build/out.txt", "x\n")
@@ -173,7 +173,6 @@ func TestTrackedUnignoredIgnored(t *testing.T) {
 	f.git(t, "add", "README.md")
 	f.git(t, "add", "-f", "build/out.txt")
 	sameSet(t, "tracked", must(f.Tracked()), []string{"README.md", "build/out.txt"})
-	sameSet(t, "unignored", must(f.Unignored()), []string{"README.md", "build/out.txt", ".gitignore", "new file.txt", "tracked ignored.txt"})
 	sameSet(t, "ignored", must(f.Ignored("build/out.txt", "new file.txt", "build/other.txt")), []string{"build/out.txt", "build/other.txt"})
 	if got := must(f.Ignored()); got != nil {
 		t.Fatalf("Ignored() = %q", got)
@@ -195,8 +194,8 @@ func TestResolveRefusesOptionLikeRevisions(t *testing.T) {
 		if _, err := f.Changed(rev, head); !errors.Is(err, ErrBadRevision) {
 			t.Errorf("Changed(%q) error = %v", rev, err)
 		}
-		if _, err := f.DiffAll(head, rev); !errors.Is(err, ErrBadRevision) {
-			t.Errorf("DiffAll(%q) error = %v", rev, err)
+		if _, err := f.Diff(head, rev, []string{"README.md"}); !errors.Is(err, ErrBadRevision) {
+			t.Errorf("Diff(%q) error = %v", rev, err)
 		}
 		if _, err := f.Materialize(rev, t.TempDir()); !errors.Is(err, ErrBadRevision) {
 			t.Errorf("Materialize(%q) error = %v", rev, err)
@@ -359,14 +358,14 @@ func TestReadOnlyObservationLeavesTheRepositoryAlone(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(f.Dir, "README.md"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	before := must(f.IndexBytes())
+	before := must(os.ReadFile(must(f.IndexPath())))
 
 	paths := must(f.Observing().ChangedPaths())
 	equal(t, "paths", len(paths), 0)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("read-only status ran the fsmonitor hook")
 	}
-	if !bytes.Equal(must(f.IndexBytes()), before) {
+	if !bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), before) {
 		t.Fatal("read-only status rewrote the index")
 	}
 	if !f.Observing().ReadOnly || f.ReadOnly {
@@ -377,7 +376,7 @@ func TestReadOnlyObservationLeavesTheRepositoryAlone(t *testing.T) {
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal("test is not meaningful: normal status did not run the fsmonitor hook")
 	}
-	if bytes.Equal(must(f.IndexBytes()), before) {
+	if bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), before) {
 		t.Fatal("test is not meaningful: normal status did not refresh the index")
 	}
 }

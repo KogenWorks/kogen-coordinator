@@ -24,19 +24,14 @@ func (r *Repo) IndexPath() (string, error) {
 	return filepath.Join(dir, "index"), nil
 }
 
-// IndexBytes is the user's index as stored.
-func (r *Repo) IndexBytes() ([]byte, error) {
-	path, err := r.IndexPath()
-	if err != nil {
-		return nil, err
-	}
-	return os.ReadFile(path)
-}
-
 // SaveIndex copies the user's index to backup, the custody copy a Build that does not
 // commit puts back (GIT-8).
 func (r *Repo) SaveIndex(backup string) error {
-	data, err := r.IndexBytes()
+	path, err := r.IndexPath()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}

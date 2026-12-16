@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -533,14 +532,11 @@ func TestLegacyOwnerFromTheOperatingSystemWithoutPS(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { child.Process.Kill(); child.Wait() }()
-			birth, err := ProcessBirth(child.Process.Pid)
+			observation, err := observeProcess(child.Process.Pid)
 			if err != nil {
 				t.Fatal(err)
 			}
-			started, err := time.ParseInLocation(birthLayout, birth, time.Local)
-			if err != nil {
-				t.Fatal(err)
-			}
+			started := time.Unix(observation.start, 0)
 			path := writeLegacyLock(t, dir, child.Process.Pid, started.Add(time.Minute))
 			if held, err := NewLock(path).Held(); err != nil || !held {
 				t.Fatalf("running owner: Held = %v, %v", held, err)
@@ -577,30 +573,6 @@ func TestLegacyOwnerFromTheOperatingSystemWithoutPS(t *testing.T) {
 	}
 }
 
-func TestProcessBirthIsThePSText(t *testing.T) {
-	child := exec.Command("sleep", "30")
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { child.Process.Kill(); child.Wait() }()
-	for _, pid := range []int{os.Getpid(), child.Process.Pid} {
-		want, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "lstart=").Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := ProcessBirth(pid)
-		if err != nil || got != strings.TrimSpace(string(want)) {
-			t.Errorf("ProcessBirth(%d) = %q, %v; ps says %q", pid, got, err, want)
-		}
-	}
-	child.Process.Kill()
-	child.Wait()
-	t.Setenv("PATH", t.TempDir())
-	if got, err := ProcessBirth(child.Process.Pid); err == nil {
-		t.Errorf("an exited process has birth %q", got)
-	}
-}
-
 // fakeSleepingPS puts a `ps` on PATH that runs a child sleeping past the bound before it
 // prints a birth.
 func fakeSleepingPS(t *testing.T) {
@@ -619,19 +591,15 @@ func TestPSFallbackIsBounded(t *testing.T) {
 	fakeSleepingPS(t)
 	const absent = 99999999
 	begin := time.Now()
-	birth, err := ProcessBirth(absent)
+	_, err := observeProcess(absent)
 	if took := time.Since(begin); took > bound+2*time.Second {
-		t.Errorf("ProcessBirth took %v", took)
+		t.Errorf("observeProcess took %v", took)
 	}
-	if birth != "" || err == nil {
-		t.Fatalf("ProcessBirth = %q, %v", birth, err)
+	if err == nil {
+		t.Fatal("observeProcess succeeded for an absent process")
 	}
-	for _, want := range []string{"process 99999999 start time could not be read: ", "/proc/99999999/stat", "ps -p 99999999 timed out after 200ms"} {
-		if runtime.GOOS == "linux" || want != "/proc/99999999/stat" {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("error %q does not name %q", err, want)
-			}
-		}
+	if !strings.Contains(err.Error(), "ps -p 99999999 timed out after 200ms") {
+		t.Errorf("unexpected error: %v", err)
 	}
 	if strings.ContainsAny(err.Error(), "\r\n") {
 		t.Errorf("error is not one line: %q", err)
@@ -648,20 +616,5 @@ func TestPSFallbackIsBounded(t *testing.T) {
 	}
 	if err != nil || held {
 		t.Errorf("Held = %v, %v", held, err)
-	}
-}
-
-func TestProcessBirthNamesBothAttempts(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
-	birth, err := ProcessBirth(99999999)
-	if birth != "" || err == nil {
-		t.Fatalf("ProcessBirth = %q, %v", birth, err)
-	}
-	msg := err.Error()
-	if !strings.HasPrefix(msg, "process 99999999 start time could not be read: ") || strings.ContainsAny(msg, "\r\n") {
-		t.Errorf("error %q", msg)
-	}
-	if !strings.Contains(msg, "; ps -p 99999999: ") || !strings.Contains(msg, "executable file not found") {
-		t.Errorf("error %q does not name the ps attempt", msg)
 	}
 }

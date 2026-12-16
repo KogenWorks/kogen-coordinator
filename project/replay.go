@@ -362,16 +362,6 @@ func DecodeReplayEvidence(b []byte) (*ReplayEvidence, error) {
 	return &e, nil
 }
 
-// LoadReplayEvidence reads the manifest from the retained evidence directory. A missing,
-// unreadable or malformed manifest is an error, never a convenient green.
-func LoadReplayEvidence(dir string) (*ReplayEvidence, error) {
-	b, err := os.ReadFile(filepath.Join(dir, ReplayManifestName))
-	if err != nil {
-		return nil, err
-	}
-	return DecodeReplayEvidence(b)
-}
-
 // WriteReplayEvidence persists the manifest and its artifacts into the retained evidence
 // directory (outside the candidate), flushing each file to stable storage. Every referenced
 // artifact must be supplied; a missing reference is refused.

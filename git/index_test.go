@@ -17,7 +17,7 @@ func TestIndexCustodyRestoresWhatTheUserStaged(t *testing.T) {
 	f.write(t, "user-staged.txt", "staged by the user\n")
 	f.git(t, "add", "user-staged.txt")
 	backup := filepath.Join(t.TempDir(), "index-at-start")
-	before := must(f.IndexBytes())
+	before := must(os.ReadFile(must(f.IndexPath())))
 	beforeMode := must(os.Stat(must(f.IndexPath()))).Mode().Perm()
 	staged := f.git(t, "diff", "--cached", "--name-only")
 	if err := f.SaveIndex(backup); err != nil {
@@ -33,14 +33,14 @@ func TestIndexCustodyRestoresWhatTheUserStaged(t *testing.T) {
 	if _, err := f.Commit(s, spec); err == nil {
 		t.Fatal("commit should fail")
 	}
-	equal(t, "index replaced by the candidate", bytes.Equal(must(f.IndexBytes()), before), false)
+	equal(t, "index replaced by the candidate", bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), before), false)
 	equal(t, "candidate staged", f.git(t, "diff", "--cached", "--name-only"), "README.md\napp.txt\n")
 
 	// ... and the custody copy puts the user's own staging back.
 	if err := f.RestoreIndex(backup); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(must(f.IndexBytes()), before) {
+	if !bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), before) {
 		t.Fatal("the index is not what it was")
 	}
 	equal(t, "staged", f.git(t, "diff", "--cached", "--name-only"), staged)
@@ -60,7 +60,7 @@ func TestRestoreIndexFlushesItsTempFileBeforeTheRename(t *testing.T) {
 	f.write(t, "b.txt", "b\n")
 	f.git(t, "add", "b.txt")
 	path := must(f.IndexPath())
-	replaced := must(f.IndexBytes())
+	replaced := must(os.ReadFile(path))
 	var flushed []string
 	var tempBytes, indexBytes []byte
 	durable.ObserveSyncInTests(func(g *os.File) {
@@ -78,24 +78,33 @@ func TestRestoreIndexFlushesItsTempFileBeforeTheRename(t *testing.T) {
 	}
 	equal(t, "temp at flush", bytes.Equal(tempBytes, saved), true)
 	equal(t, "index at flush", bytes.Equal(indexBytes, replaced), true)
-	equal(t, "index", bytes.Equal(must(f.IndexBytes()), saved), true)
+	equal(t, "index", bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), saved), true)
 }
 
 func TestIndexCustodyErrors(t *testing.T) {
 	f := newFixture(t)
+	before := must(os.ReadFile(must(f.IndexPath())))
 	if err := f.RestoreIndex(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("restored from a missing custody copy")
 	}
-	before := must(f.IndexBytes())
-	if !bytes.Equal(must(f.IndexBytes()), before) {
+	if !bytes.Equal(must(os.ReadFile(must(f.IndexPath()))), before) {
 		t.Fatal("a failed restore changed the index")
 	}
-	os.Remove(must(f.IndexPath()))
+	if err := f.SaveIndex(filepath.Join(t.TempDir(), "missing", "backup")); err == nil {
+		t.Fatal("saved to a missing backup directory")
+	}
+	if err := os.Remove(must(f.IndexPath())); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.SaveIndex(filepath.Join(t.TempDir(), "x")); err == nil {
 		t.Fatal("saved a missing index")
 	}
 	path := must(f.IndexPath())
 	equal(t, "path", path, filepath.Join(must(f.GitDir()), "index"))
+	invalid := New(filepath.Join(t.TempDir(), "missing"), f.Env)
+	if err := invalid.SaveIndex(filepath.Join(t.TempDir(), "backup")); err == nil {
+		t.Fatal("saved with an invalid repository path")
+	}
 }
 
 func TestReadTreeStagesATree(t *testing.T) {
@@ -142,9 +151,9 @@ func TestAStatCacheRefreshKeepsTheStagingEquivalent(t *testing.T) {
 			// Version 3 with extended flags, kept on both sides.
 			f.git(t, "update-index", "--skip-worktree", "other.txt")
 			equal(t, "object format", must(f.ObjectFormat()), format)
-			before := must(f.IndexBytes())
+			before := must(os.ReadFile(must(f.IndexPath())))
 			f.touch(t, "README.md")
-			after := must(f.IndexBytes())
+			after := must(os.ReadFile(must(f.IndexPath())))
 			if bytes.Equal(before, after) {
 				t.Fatal("status did not refresh the index")
 			}
@@ -160,7 +169,7 @@ func TestStagingDifferencesAndUnsupportedFormsAreNotEquivalent(t *testing.T) {
 	f.write(t, "other.txt", "other\n")
 	f.git(t, "add", "other.txt")
 	f.git(t, "write-tree") // a complete cache-tree extension
-	base := must(f.IndexBytes())
+	base := must(os.ReadFile(must(f.IndexPath())))
 	reset := func() {
 		f.write(t, "other.txt", "other\n")
 		if err := os.WriteFile(must(f.IndexPath()), base, 0o644); err != nil {
@@ -188,7 +197,7 @@ func TestStagingDifferencesAndUnsupportedFormsAreNotEquivalent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			reset()
 			change()
-			after := must(f.IndexBytes())
+			after := must(os.ReadFile(must(f.IndexPath())))
 			if bytes.Equal(base, after) {
 				t.Fatal("no change reached the index")
 			}
@@ -228,7 +237,7 @@ func TestALongPathAndASha256IndexKeepTheirStagingExact(t *testing.T) {
 	long := "A" + strings.Repeat("x", 5000)
 	oid := strings.TrimSpace(f.git(t, "rev-parse", "HEAD:README.md"))
 	f.git(t, "update-index", "--add", "--cacheinfo", "100644,"+oid+","+long)
-	base := must(f.IndexBytes())
+	base := must(os.ReadFile(must(f.IndexPath())))
 	equal(t, "first entry is the long name", string(base[12+62:12+62+len(long)]), long)
 	forge := func(edit func(b []byte)) []byte {
 		b := bytes.Clone(base[:len(base)-20])
@@ -249,8 +258,8 @@ func TestALongPathAndASha256IndexKeepTheirStagingExact(t *testing.T) {
 	g := &fixture{Repo: New(root, f.Env), Hooks: f.Hooks, Env: f.Env}
 	g.write(t, "README.md", "readme\n")
 	g.git(t, "add", ".")
-	before := must(g.IndexBytes())
+	before := must(os.ReadFile(must(g.IndexPath())))
 	g.write(t, "README.md", "changed\n")
 	g.git(t, "add", ".")
-	equal(t, "sha256 content", StagedEquivalent(before, must(g.IndexBytes()), "sha256"), false)
+	equal(t, "sha256 content", StagedEquivalent(before, must(os.ReadFile(must(g.IndexPath()))), "sha256"), false)
 }

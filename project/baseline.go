@@ -378,34 +378,3 @@ func (s *BaselineStop) Error() string {
 }
 
 func (s *BaselineStop) Unwrap() error { return s.Err }
-
-// RunCheckBaseline runs every check once, in order, through run and records the baseline's and
-// each check's wall time. A nonzero status is recorded and the next check runs. When ctx has ended
-// once a check's run returns, it stops with a *BaselineStop and the checks completed before that
-// one; a runner error while ctx is live is returned unchanged with the same partial record. It adds
-// no timeout of its own: ctx is the only bound.
-func RunCheckBaseline(ctx context.Context, checks []Check, run CheckRunner) (CheckBaseline, error) {
-	start := time.Now()
-	rec := CheckBaseline{Checks: []CheckResult{}, Timings: []CheckTiming{}}
-	finish := func(end time.Time) CheckBaseline {
-		rec.StartedAt = start.UTC()
-		rec.EndedAt = end.UTC()
-		rec.WallMS = end.Sub(start).Milliseconds()
-		return rec
-	}
-	for _, c := range checks {
-		cStart := time.Now()
-		status, output, err := run(ctx, c)
-		cEnd := time.Now()
-		wall := cEnd.Sub(cStart).Milliseconds()
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return finish(cEnd), &BaselineStop{Check: c.Name, Command: c.Run, StartedAt: cStart.UTC(), StoppedAt: cEnd.UTC(), WallMS: wall, Err: ctxErr}
-		}
-		if err != nil {
-			return finish(cEnd), err
-		}
-		rec.Checks = append(rec.Checks, CheckResult{Name: c.Name, Command: c.Run, Status: status, Output: output})
-		rec.Timings = append(rec.Timings, CheckTiming{Name: c.Name, StartedAt: cStart.UTC(), EndedAt: cEnd.UTC(), WallMS: wall})
-	}
-	return finish(time.Now()), nil
-}
