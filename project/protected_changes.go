@@ -19,7 +19,9 @@ func protectedChangesPath(slug string) string { return IntentDir(slug) + "/prote
 // ProtectedDiff returns the exact validated protected-changes.json bytes in card order,
 // nil when the proposal is absent, or nil and an error when it is refused. Overlay data
 // may supply the proposal, but target membership and before bytes come from the original
-// checkout. Reading a proposal does not approve it or change either file.
+// checkout: a target is eligible as an ordinary baseline path or as a historical original
+// in another Intent's automatic coverage. Reading a proposal does not approve it or change
+// either file.
 func (i *Intent) ProtectedDiff() ([]byte, error) {
 	if i == nil || !intentSlugPath(i.Slug) {
 		return nil, errors.New("protected changes: invalid Intent")
@@ -28,11 +30,15 @@ func (i *Intent) ProtectedDiff() ([]byte, error) {
 	if err != nil || b == nil {
 		return b, err
 	}
-	paths, err := originalBaseline(i.Root, i.Slug)
+	cfg, err := LoadConfig(i.Root)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("protected changes: cannot load original project configuration")
 	}
-	if _, err := validateReplacements(i.Root, i.Slug, paths, b, info); err != nil {
+	paths, err := ordinaryBaseline(i.Root, i.Slug, cfg)
+	if err != nil {
+		return nil, errors.New("protected changes: cannot load original baseline")
+	}
+	if _, err := historicalCoverage(i.Root, i.Slug, paths, b, info); err != nil {
 		return nil, err
 	}
 	return b, nil
@@ -252,4 +258,95 @@ func baselineFileDigest(root, p string) ([sha256.Size]byte, error) {
 		return zero, fs.ErrInvalid
 	}
 	return fileDigest(target)
+}
+
+// historicalCoverage extends an ordinary baseline with the automatic coverage of the historical
+// owners an exact replacement proposal reaches. A target outside the ordinary baseline is eligible
+// only as an existing canonical original inside another Intent's directory or exactly listed in
+// that Intent's acceptance, with the owner identified by its existing regular intent.md whose Slug
+// matches — never by filename resemblance, overlay declarations or candidate configuration. Each
+// reached owner contributes its own ordinary coverage once (its other listed steps and Intent
+// files included); historical proposals are not followed recursively. The full replacement
+// validation then runs against the extended membership, so a malformed, ineligible or stale
+// proposal fails closed instead of yielding a partial baseline.
+func historicalCoverage(root, slug string, base []string, data []byte, info fs.FileInfo) ([]string, error) {
+	var rows []map[string]*string
+	if err := json.Unmarshal(data, &rows); err != nil || len(rows) == 0 {
+		return nil, errors.New("protected changes: expected a nonempty JSON array of replacements with unique string fields")
+	}
+	var dirs []fs.DirEntry
+	dirsLoaded := false
+	var extra []string
+	for n, r := range rows {
+		pathPtr, beforePtr, afterPtr := r["path"], r["before"], r["after"]
+		if len(r) != 3 || pathPtr == nil || beforePtr == nil || afterPtr == nil {
+			return nil, fmt.Errorf("protected changes: row %d: expected path, before and after strings", n+1)
+		}
+		target := *pathPtr
+		if slices.Contains(base, target) {
+			continue
+		}
+		if !dirsLoaded {
+			var err error
+			dirs, err = historicalIntentDirs(root)
+			if err != nil {
+				return nil, err
+			}
+			dirsLoaded = true
+		}
+		for _, d := range dirs {
+			owner := d.Name()
+			if !d.IsDir() || owner == slug || !intentSlugPath(owner) {
+				continue
+			}
+			if _, err := exactRegular(root, IntentMDPath(owner)); err != nil {
+				continue
+			}
+			intent, err := LoadIntent(root, owner)
+			if err != nil || strings.TrimSpace(intent.SlugLine) != owner {
+				continue
+			}
+			if !strings.HasPrefix(target, IntentDir(owner)+"/") && !slices.Contains(intent.Acceptance, target) {
+				continue
+			}
+			files, err := ordinaryBaseline(root, owner, &Config{})
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range files {
+				if protectedPath(f) && !slices.Contains(base, f) {
+					extra = append(extra, f)
+				}
+			}
+		}
+		if !slices.Contains(extra, target) {
+			return nil, fmt.Errorf("protected changes: row %d: target is not an eligible original baseline path", n+1)
+		}
+	}
+	slices.Sort(extra)
+	paths := append(slices.Clone(base), slices.Compact(extra)...)
+	if _, err := validateReplacements(root, slug, paths, data, info); err != nil {
+		return nil, err
+	}
+	return paths, nil
+}
+
+func historicalIntentDirs(root string) ([]fs.DirEntry, error) {
+	kogenDir := filepath.Join(root, ".kogen")
+	fi, err := os.Lstat(kogenDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil || !fi.IsDir() {
+		return nil, err
+	}
+	intentsDir := filepath.Join(kogenDir, "intents")
+	fi, err = os.Lstat(intentsDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil || !fi.IsDir() {
+		return nil, err
+	}
+	return os.ReadDir(intentsDir)
 }

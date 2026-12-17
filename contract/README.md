@@ -52,7 +52,7 @@ Outstanding before adoption: pair a coordinator revision containing this change 
 - `named-commands`, `TestNamedCommandsOrder`: `setup-N`, `fix-N`, the checks, then `acceptance`.
 - `external-rounds` and `executor-claude-code`, `TestExecutorRoleLineup`: `ExecutorClaudeCode` is `claude-code` and the executor of a role.
 - `approval-path` and `approval-json`, `TestApprovalPathAndJSON`: the approval file's path and exact bytes, and its round trip.
-- `exact-protected-replacement`, `TestApprovalOfExactProtectedReplacement`: lossless card input, the opt-in approval field, the original baseline and receipt binding, and the read-only candidate check (see below).
+- `exact-protected-replacement`, `TestApprovalOfExactProtectedReplacement` and `TestHistoricalProtectedReplacement`: lossless card input (ordinary and historical original eligibility), the opt-in approval field, original baseline and historical owner coverage union across consumers, receipt binding, and the read-only candidate check (see below).
 - `hash-line`, `TestHashIsTheDigestOfPathDigestLines`: the approval hash is recomputed with `crypto/sha256`.
 - `baseline-order` and `protect-glob`, `TestBaselineOrderAndProtectGlobs`: the order of the baseline and the `protect` patterns; `.kogen/models.yaml` is listed (right after `.kogen/project.yaml`) only when the project has it or a `protect` pattern lists it.
 - `rules-api` and `rules-fixture`, `TestRulesAPI` and `TestRulesConsumerFixture`: the exported API of package `rules` (`ConfigPath`, `RequestTimeout`, `LoadConfig`, `Load`, `Options`, `Snapshot` and its JSON tags, `Rule`, `Error` classes) and the offline consumer fixture `rules/testdata/consumer/{response,snapshot}.json`.
@@ -211,11 +211,11 @@ Every exported member of `project`, `git` and `durable` that a consumer uses has
 | `project.Approval.ApprovedAt` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-shaping/shape/approve.go` | `TestApprovalPathAndJSON`, `TestApprovalOfTheBaselineHash`, `TestResolveApproval` |
 | `project.Approval.Approver` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-shaping/shape/approve.go` | `TestApprovalPathAndJSON`, `TestApprovalOfTheBaselineHash`, `TestResolveApproval` |
 | `project.Approval.Base` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-shaping/shape/approve.go`, `kogen-build/build/build_test.go` | `TestApprovalPathAndJSON` |
-| `project.Approval.ProtectedDiffSHA256` | forthcoming Shape and Build adapters | exact replacement wire contract below | `TestApprovalOfExactProtectedReplacement` |
+| `project.Approval.ProtectedDiffSHA256` | forthcoming Shape and Build adapters | exact replacement wire contract below | `TestApprovalOfExactProtectedReplacement`, `TestHistoricalProtectedReplacement` |
 | `project.Approval.SHA256` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-shaping/shape/approve.go` | `TestApprovalPathAndJSON`, `TestApprovalOfTheBaselineHash`, `TestResolveApproval` |
 | `project.Approval.Slug` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-shaping/shape/approve.go` | `TestApprovalPathAndJSON`, `TestApprovalOfTheBaselineHash`, `TestResolveApproval` |
 | `project.Approval.SourceProvenance` | kogen-shaping, kogen-build | `kogen-shaping/shape/approve.go` | `TestApprovalPathAndJSON`, `TestResolveApproval` |
-| `project.Approval.ValidateProtectedCandidate` | forthcoming Build adapter | exact replacement candidate contract below | `TestApprovalOfExactProtectedReplacement` |
+| `project.Approval.ValidateProtectedCandidate` | forthcoming Build adapter | exact replacement candidate contract below | `TestApprovalOfExactProtectedReplacement`, `TestHistoricalProtectedReplacement` |
 | `project.ApprovalPath` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/k_reviewretry_cli_test.go`, `kogen-shaping/shape/approve.go`, `kogen-build/build/blocker_test.go` | `TestApprovalPathAndJSON` |
 | `project.Baseline` | kogen, kogen-verification, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-verification/verify/readiness_test.go`, `kogen-shaping/shape/approve_test.go` | `TestBaselineOrderAndProtectGlobs`, `TestApprovalOfTheBaselineHash`, `TestWritePackageFacts`, `TestCaptureSourcePublishesTheVersionOneReceipt` |
 | `project.BindSource` | kogen-shaping | `kogen-shaping/shape/approve.go` | `TestCaptureSourcePublishesTheVersionOneReceipt`, `TestSourceCustodyAndMessages`, `TestPublishSourceKeepsThePredecessor` |
@@ -261,7 +261,7 @@ Every exported member of `project`, `git` and `durable` that a consumer uses has
 | `project.Intent.Feasibility` | kogen-verification, kogen-shaping | `kogen-shaping/shape/window.go` | `TestIntentFields` |
 | `project.Intent.Model` | kogen-verification, kogen-shaping, kogen-build | `kogen-shaping/shape/window.go` | `TestIntentFields`, `TestCheckIntent` |
 | `project.Intent.ModelLine` | kogen-shaping, kogen-build | `kogen-shaping/shape/shape.go`, `kogen-build/build/legacy_test.go` | `TestIntentFields`, `TestCheckIntent` |
-| `project.Intent.ProtectedDiff` | forthcoming Shape adapter | exact replacement card contract below | `TestApprovalOfExactProtectedReplacement` |
+| `project.Intent.ProtectedDiff` | forthcoming Shape adapter | exact replacement card contract below | `TestApprovalOfExactProtectedReplacement`, `TestHistoricalProtectedReplacement` |
 | `project.Intent.Root` | kogen-verification, kogen-shaping | `kogen-shaping/shape/window.go` | `TestIntentFields` |
 | `project.Intent.Slug` | kogen-verification, kogen-shaping, kogen-build | `kogen-shaping/shape/window.go` | `TestIntentFields` |
 | `project.Intent.SlugLine` | kogen-shaping | `kogen-shaping/shape/window.go` | `TestIntentFields` |
@@ -358,23 +358,40 @@ Every exported member of `project`, `git` and `durable` that a consumer uses has
 ## Exact protected replacement contract
 
 - **Card input:** `(*project.Intent).ProtectedDiff() ([]byte, error)` returns `(nil, nil)` for an absent
-  `.kogen/intents/<slug>/protected-changes.json`, the exact bytes for a valid file, or `(nil, err)`
-  on refusal. The file is one nonempty UTF-8 JSON array in card order. Each object has exactly
-  three unique string keys: `path`, `before`, `after`. `path` is an exact repository-relative slash
-  path to an existing regular file in `Baseline` from the original checkout and Intent, without
-  dot components, traversal, Git metadata or symlink components. `before` and `after` are standard
-  padded base64 of the entire byte sequences (including any final newline). `""` means zero
-  bytes, not deletion. No additions, deletions, renames, mode changes, patterns, no-ops, duplicate
-  identities (including hardlink aliases), or replacement of the proposal itself. An Intent overlay
-  can supply proposal bytes but never target membership or `before` bytes.
+  `.kogen/intents/<slug>/protected-changes.json`, the exact bytes in card order for a valid file, or
+  `(nil, err)` on refusal. The file is one nonempty UTF-8 JSON array in card order. Each object has
+  exactly three unique string keys: `path`, `before`, `after`. `path` is an exact repository-relative
+  slash path to an existing regular file without dot components, traversal, Git metadata or symlink
+  components, eligible either in the requesting Intent's ordinary `Baseline` (from the original
+  checkout and Intent) or as a historical original in another Intent's original automatic coverage
+  (inside `.kogen/intents/<owner>/` or listed in its `Acceptance:` list, where
+  `.kogen/intents/<owner>/intent.md` is an existing regular file whose `Slug:` matches `<owner>`,
+  without relinting historical scenarios or recursing through historical proposals). Ordinary
+  eligibility wins unchanged. `before` and `after` are standard padded base64 of the entire byte
+  sequences (including any final newline). `""` means zero bytes, not deletion. No additions,
+  deletions, renames, mode changes, patterns, no-ops, duplicate identities (including hardlink
+  aliases), or replacement of the proposal itself. An Intent overlay (including via `CheckIntent`
+  before the new package exists on disk) can supply proposal bytes without changing `Intent`
+  acceptance/step ownership, and never supplies target membership, historical owner declarations,
+  candidate configuration, or `before` bytes.
+- **Baseline and consumers:** `project.Baseline(root, slug, cfg)` retains ordinary path order and
+  appends once (sorted and deduplicated) the original automatic coverage of historical owners reached
+  by `.kogen/intents/<slug>/protected-changes.json` on disk (including their other listed steps and
+  Intent files), without authorizing edits to unnamed siblings and without recursing through
+  historical proposals. Invalid historical expansion fails closed. Without a proposal, ordinary
+  paths, hashes and acceptance remain unchanged. That baseline membership carries through `Hash`,
+  `WritePackageFacts` (sorted `paths` and `sha256`), `CaptureSource`, `RefreshSource`, `RefineSource`,
+  `ResolveApproval`, and `ResolveReplay` (`Paths` and `Hash`, retaining versioned additions and
+  ordering) using existing wire and digest framing and no second approval.
 - **Approval:** Shape must render the decoded path and the exact before-to-after diff on the ordinary
-  approval card. Under existing approval custody, recheck the same base, card hash and inputs at
-  confirmation, then use `WriteApproval`. `Approval.ProtectedDiffSHA256` is the lowercase hex SHA-256
-  of the exact proposal bytes shown, stored as `protected_diff_sha256,omitempty`. The proposal is
-  also an ordinary Intent file in the contract hash. `Slug`, `Base`, `SHA256` (the original whole
-  baseline), and `SourceProvenance` retain their meaning. Bind the existing receipt as usual; there
-  is no second receipt. With no proposal the marker is omitted and ordinary JSON and hashes are
-  unchanged. Request text or the presence of the file cannot opt an old approval in.
+  approval card while keeping Shape ownership enforcement intact. Under existing approval custody,
+  recheck the same base, card hash and inputs at confirmation, then use `WriteApproval`.
+  `Approval.ProtectedDiffSHA256` is the lowercase hex SHA-256 of the exact proposal bytes shown,
+  stored as `protected_diff_sha256,omitempty`. The proposal is also an ordinary Intent file in the
+  contract hash. `Slug`, `Base`, `SHA256` (the original whole baseline), and `SourceProvenance` retain
+  their meaning. Bind the existing receipt as usual; there is no second receipt. With no proposal the
+  marker is omitted and ordinary JSON and hashes are unchanged. Request text or the presence of the
+  file cannot opt an old approval in.
 - **Candidate:** `(*project.Approval).ValidateProtectedCandidate(root, slug, candidate string) error`
   takes a record from `ReadApproval(root, slug)` under the consumer's stable checkout and candidate
   custody. It checks the original Intent, any recorded base against original HEAD, the original
@@ -382,10 +399,11 @@ Every exported member of `project`, `git` and `durable` that a consumer uses has
   must be nonempty and the proposal must still be in the original baseline, match the marker and
   validate against the original target bytes. Candidate replacements must be regular files at the
   exact paths with their original modes and approved new bytes; symlinks cannot stand in for them.
-  Every other original baseline path, including the proposal, retains its original baseline facts.
-  Candidate configuration never determines membership. Without the marker the entire original
-  baseline must match unchanged, and an empty legacy base is allowed. Unreadable files do not
-  match. The check neither writes nor repairs anything, and does not replace other Build checks.
+  Every other original baseline path — including the proposal and any historical Intent files or
+  siblings reached through historical coverage — retains its original baseline facts. Candidate
+  configuration never determines membership. Without the marker the entire original baseline must
+  match unchanged, and an empty legacy base is allowed. Unreadable files do not match. The check
+  neither writes nor repairs anything, and does not replace other Build checks.
 
 This component supplies the data and predicate only. It does not infer owner intent, render the
 card, apply replacements, sign or publish candidates. Shape and Build integration are separate

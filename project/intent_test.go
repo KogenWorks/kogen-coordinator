@@ -1298,4 +1298,388 @@ func TestIntentProtectedDiff(t *testing.T) {
 	if got := readFile(t, filepath.Join(root, sidecar)); got != valid {
 		t.Fatalf("disk proposal changed: %q", got)
 	}
+
+	t.Run("historical owner eligibility and overlay isolation", func(t *testing.T) {
+		hroot := gitRepo(t)
+		newSlug := "new-repair"
+		newSidecar := IntentDir(newSlug) + "/protected-changes.json"
+		writeFile(t, hroot, ConfigPath, "version: 1\ncommands:\n  acceptance:\n    run: cucumber\n    steps_dir: features/steps\nprotect: [guard/]\n")
+		writeFile(t, hroot, "guard/a", "a\n")
+		writeFile(t, hroot, "unguarded", "u\n")
+
+		newMD := demoMD(demoParts{
+			slug: sp("Slug: " + newSlug),
+			acc:  sp("Acceptance:\n- " + FeaturePath(newSlug) + "\n- features/steps/new_repair.js"),
+		})
+		baseOverlay := func(proposal string) map[string][]byte {
+			return map[string][]byte{
+				IntentMDPath(newSlug):          []byte(newMD),
+				FeaturePath(newSlug):           []byte(goodFeature),
+				"features/steps/new_repair.js": []byte("// owned\n"),
+				newSidecar:                     []byte(proposal),
+			}
+		}
+
+		// Before .kogen/intents exists on disk: ordinary targets work and ineligible targets return the clean eligibility error.
+		ordCard := "[" + row("guard/a", "YQo=", "Yg==") + "]"
+		ci, _, err := CheckIntent(hroot, newSlug, baseOverlay(ordCard))
+		if err != nil {
+			t.Fatalf("CheckIntent before intents dir: %v", err)
+		}
+		if got, err := ci.ProtectedDiff(); err != nil || string(got) != ordCard {
+			t.Fatalf("ordinary overlay before intents dir = %q, %v", got, err)
+		}
+		ciBad, _, err := CheckIntent(hroot, newSlug, baseOverlay("["+row("unguarded", "dQo=", "eQo=")+"]"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ciBad.ProtectedDiff(); got != nil || err == nil || !strings.Contains(err.Error(), "target is not an eligible original baseline path") {
+			t.Fatalf("ineligible without intents dir = %q, %v", got, err)
+		}
+
+		// Historical owners on disk: canon has an unlinted title and no Feasibility section (must not relint).
+		canonFeature := "Feature: Canon\n  Scenario: Keep\n    Then old\n"
+		canonNotes := "canon note\n"
+		writeFile(t, hroot, IntentMDPath("canon"), "# "+strings.Repeat("x", 60)+".\nSlug: canon\nModel: not applicable — legacy\nAcceptance:\n- "+FeaturePath("canon")+"\n")
+		writeFile(t, hroot, FeaturePath("canon"), canonFeature)
+		writeFile(t, hroot, IntentDir("canon")+"/notes.txt", canonNotes)
+
+		driverPath := "features/steps/context__driver/main.go"
+		outsidePath := "tools/outside_helper.sh"
+		roguePath := "features/steps/context__other.js"
+		writeFile(t, hroot, IntentMDPath("context"), demoMD(demoParts{
+			slug: sp("Slug: context"),
+			acc:  sp("Acceptance:\n- " + FeaturePath("context") + "\n- " + driverPath + "\n- " + outsidePath + "\n- features/steps/context__checks.js"),
+		}))
+		writeFile(t, hroot, FeaturePath("context"), goodFeature)
+		writeFile(t, hroot, driverPath, "package main\n")
+		writeFile(t, hroot, outsidePath, "#!/bin/sh\necho old\n")
+		writeFile(t, hroot, "features/steps/context__checks.js", "// sibling\n")
+		writeFile(t, hroot, roguePath, "// unlisted\n")
+
+		// Impostors, filename resemblance, symlinked intent.md, symlinked target, hardlink alias, ancestor link.
+		writeFile(t, hroot, IntentMDPath("impostor"), demoMD(demoParts{
+			slug: sp("Slug: canon"),
+			acc:  sp("Acceptance:\n- " + FeaturePath("impostor")),
+		}))
+		writeFile(t, hroot, IntentDir("impostor")+"/secret.txt", "secret\n")
+		writeFile(t, hroot, IntentDir("canon-like")+"/other.txt", "lookalike\n")
+		writeFile(t, hroot, IntentDir("link-target")+"-md.txt", demoMD(demoParts{
+			slug: sp("Slug: link-owner"),
+			acc:  sp("Acceptance:\n- " + FeaturePath("link-owner")),
+		}))
+		if err := os.MkdirAll(filepath.Join(hroot, IntentDir("link-owner")), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../link-target-md.txt", filepath.Join(hroot, IntentMDPath("link-owner"))); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, hroot, IntentDir("link-owner")+"/note.txt", "linked owner\n")
+		if err := os.Symlink("notes.txt", filepath.Join(hroot, IntentDir("canon")+"/sym_note")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(filepath.Join(hroot, "guard/a"), filepath.Join(hroot, IntentDir("canon")+"/hard_a")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("tools", filepath.Join(hroot, "alias")); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, hroot, IntentMDPath("badhist"), demoMD(demoParts{
+			slug: sp("Slug: badhist"),
+			acc:  sp("Acceptance:\n- " + FeaturePath("badhist") + "\n- alias/outside_helper.sh"),
+		}))
+		writeFile(t, hroot, FeaturePath("badhist"), goodFeature)
+
+		b64 := base64.StdEncoding.EncodeToString
+		mixed := " [\n  " +
+			row("guard/a", b64([]byte("a\n")), b64([]byte("a2\n"))) + ",\n  " +
+			row(FeaturePath("canon"), b64([]byte(canonFeature)), b64([]byte("Feature: Canon\n  Scenario: Keep\n    Then fixed\n"))) + ",\n  " +
+			row(IntentDir("canon")+"/notes.txt", b64([]byte(canonNotes)), b64([]byte("updated\n"))) + ",\n  " +
+			row(driverPath, b64([]byte("package main\n")), b64([]byte("package main\n// v2\n"))) + ",\n  " +
+			row(outsidePath, b64([]byte("#!/bin/sh\necho old\n")), b64([]byte("#!/bin/sh\necho new\n"))) + "\n ]\n"
+
+		checked, scenarios, err := CheckIntent(hroot, newSlug, baseOverlay(mixed))
+		if err != nil {
+			t.Fatalf("CheckIntent mixed overlay: %v", err)
+		}
+		if len(scenarios) != 1 || !slices.Equal(checked.Acceptance, []string{FeaturePath(newSlug), "features/steps/new_repair.js"}) || !slices.Equal(checked.StepFiles(), []string{"features/steps/new_repair.js"}) {
+			t.Fatalf("ownership changed: acc=%q steps=%q", checked.Acceptance, checked.StepFiles())
+		}
+		if got, err := checked.ProtectedDiff(); err != nil || string(got) != mixed {
+			t.Fatalf("mixed overlay ProtectedDiff = %q, %v", got, err)
+		}
+		if _, err := os.Lstat(filepath.Join(hroot, IntentDir(newSlug))); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("overlay created new Intent on disk: %v", err)
+		}
+
+		// Overlay isolation: overlay config, overlay-only owner, overlay-only step, and overlay before bytes must not grant eligibility.
+		isoCases := []struct {
+			name    string
+			overlay map[string][]byte
+		}{
+			{
+				"overlay config protect",
+				func() map[string][]byte {
+					m := baseOverlay("[" + row("unguarded", b64([]byte("u\n")), b64([]byte("u2\n"))) + "]")
+					m[ConfigPath] = []byte("version: 1\nprotect: [guard/, unguarded]\n")
+					return m
+				}(),
+			},
+			{
+				"overlay-only owner",
+				func() map[string][]byte {
+					m := baseOverlay("[" + row(FeaturePath("overlay-owner"), b64([]byte(goodFeature)), b64([]byte("Feature: F\n  Scenario: s\n    Then edited\n"))) + "]")
+					m[IntentMDPath("overlay-owner")] = []byte(demoMD(demoParts{slug: sp("Slug: overlay-owner"), acc: sp("Acceptance:\n- " + FeaturePath("overlay-owner"))}))
+					m[FeaturePath("overlay-owner")] = []byte(goodFeature)
+					return m
+				}(),
+			},
+			{
+				"overlay-only own step",
+				baseOverlay("[" + row("features/steps/new_repair.js", b64([]byte("// owned\n")), b64([]byte("// edited\n"))) + "]"),
+			},
+			{
+				"overlay before bytes",
+				func() map[string][]byte {
+					m := baseOverlay("[" + row(driverPath, b64([]byte("// from overlay\n")), b64([]byte("// new\n"))) + "]")
+					m[driverPath] = []byte("// from overlay\n")
+					return m
+				}(),
+			},
+		}
+		for _, tc := range isoCases {
+			t.Run(tc.name, func(t *testing.T) {
+				i, _, err := CheckIntent(hroot, newSlug, tc.overlay)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := i.ProtectedDiff(); got != nil || err == nil {
+					t.Fatalf("%s unexpectedly allowed: %q, %v", tc.name, got, err)
+				}
+			})
+		}
+
+		// Refusals for impostor, lookalike, symlinked owner, unlisted helper, aliases, ancestor links, malformed & stale rows.
+		refusals := []struct {
+			name, proposal string
+		}{
+			{"impostor slug mismatch", "[" + row(IntentDir("impostor")+"/secret.txt", b64([]byte("secret\n")), b64([]byte("x\n"))) + "]"},
+			{"filename resemblance without intent.md", "[" + row(IntentDir("canon-like")+"/other.txt", b64([]byte("lookalike\n")), b64([]byte("x\n"))) + "]"},
+			{"symlinked historical intent.md", "[" + row(IntentDir("link-owner")+"/note.txt", b64([]byte("linked owner\n")), b64([]byte("x\n"))) + "]"},
+			{"unlisted file in steps_dir", "[" + row(roguePath, b64([]byte("// unlisted\n")), b64([]byte("x\n"))) + "]"},
+			{"hardlink alias across ordinary and historical", "[" + row("guard/a", b64([]byte("a\n")), b64([]byte("b\n"))) + "," + row(IntentDir("canon")+"/hard_a", b64([]byte("a\n")), b64([]byte("c\n"))) + "]"},
+			{"symlink inside historical dir", "[" + row(IntentDir("canon")+"/sym_note", b64([]byte(canonNotes)), b64([]byte("x\n"))) + "]"},
+			{"symlink ancestor in historical acceptance", "[" + row("alias/outside_helper.sh", b64([]byte("#!/bin/sh\necho old\n")), b64([]byte("x\n"))) + "]"},
+			{"stale historical before", "[" + row(driverPath, b64([]byte("stale\n")), b64([]byte("x\n"))) + "]"},
+			{"null path", `[{"path":null,"before":"YQo=","after":"Yg=="}]`},
+			{"missing path", `[{"before":"YQo=","after":"Yg=="}]`},
+			{"historical unknown field", fmt.Sprintf(`[{"path":%q,"before":%q,"after":%q,"extra":"1"}]`, driverPath, b64([]byte("package main\n")), b64([]byte("x\n")))},
+			{"historical noncanonical base64", fmt.Sprintf(`[{"path":%q,"before":"YQp=","after":"Yg=="}]`, driverPath)},
+			{"historical no-op", "[" + row(driverPath, b64([]byte("package main\n")), b64([]byte("package main\n"))) + "]"},
+		}
+		for _, tc := range refusals {
+			t.Run(tc.name, func(t *testing.T) {
+				i, err := ReadIntent(hroot, newSlug, baseOverlay(tc.proposal))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := i.ProtectedDiff(); got != nil || err == nil {
+					t.Fatalf("%s unexpectedly allowed: %q, %v", tc.name, got, err)
+				}
+			})
+		}
+	})
+}
+
+func TestHistoricalBaselineConsumers(t *testing.T) {
+	root := gitRepo(t)
+	writeFile(t, root, ConfigPath, "version: 1\ncommands:\n  checks:\n    - name: test\n      run: echo ok\n  acceptance:\n    run: cucumber\n    steps_dir: features/steps\nprotect: [guard.cfg]\n")
+	writeFile(t, root, "guard.cfg", "guard\n")
+
+	// third is only referenced by canon's historical proposal; repair must NOT recurse into third.
+	writeFile(t, root, IntentMDPath("third"), demoMD(demoParts{slug: sp("Slug: third"), acc: sp("Acceptance:\n- " + FeaturePath("third"))}))
+	writeFile(t, root, FeaturePath("third"), goodFeature)
+
+	canonProposal := fmt.Sprintf(`[{"path":%q,"before":%q,"after":%q}]`,
+		FeaturePath("third"), base64.StdEncoding.EncodeToString([]byte(goodFeature)), base64.StdEncoding.EncodeToString([]byte("Feature: T\n  Scenario: s\n    Then updated\n")))
+	writeFile(t, root, IntentMDPath("canon"), demoMD(demoParts{
+		slug: sp("Slug: canon"),
+		acc:  sp("Acceptance:\n- " + FeaturePath("canon") + "\n- features/steps/shared_hist.js"),
+	}))
+	writeFile(t, root, FeaturePath("canon"), "Feature: Canon\n  Scenario: s\n    Then canon\n")
+	writeFile(t, root, IntentDir("canon")+"/notes.txt", "canon notes\n")
+	writeFile(t, root, IntentDir("canon")+"/protected-changes.json", canonProposal)
+
+	driver := "features/steps/context__driver/main.go"
+	sibling := "features/steps/context__checks.js"
+	sharedOwn := "features/steps/shared_step.js"
+	sharedHist := "features/steps/shared_hist.js"
+	writeFile(t, root, IntentMDPath("context"), demoMD(demoParts{
+		slug: sp("Slug: context"),
+		acc:  sp("Acceptance:\n- " + FeaturePath("context") + "\n- " + driver + "\n- " + sibling + "\n- " + sharedOwn + "\n- " + sharedHist),
+	}))
+	writeFile(t, root, FeaturePath("context"), goodFeature)
+	writeFile(t, root, driver, "package main\n")
+	writeFile(t, root, sibling, "// sibling\n")
+	writeFile(t, root, sharedOwn, "// shared own\n")
+	writeFile(t, root, sharedHist, "// shared hist\n")
+
+	repairMD := demoMD(demoParts{
+		slug: sp("Slug: repair"),
+		acc:  sp("Acceptance:\n- " + FeaturePath("repair") + "\n- features/steps/repair_steps.js\n- " + sharedOwn),
+	}) + "\n## Source comparison\nAddressed historical coverage.\n"
+	writeFile(t, root, IntentMDPath("repair"), repairMD)
+	writeFile(t, root, FeaturePath("repair"), goodFeature)
+	writeFile(t, root, "features/steps/repair_steps.js", "// repair\n")
+
+	git(t, root, "add", ".")
+	git(t, root, "commit", "-qm", "baseline")
+
+	cfg, err := LoadConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Without a proposal, ordinary baseline and hash are unaffected.
+	ordinaryPaths, err := Baseline(root, "repair", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOrdinary := []string{
+		IntentMDPath("repair"), FeaturePath("repair"), "features/steps/repair_steps.js", sharedOwn,
+		ConfigPath, "guard.cfg",
+	}
+	if !slices.Equal(ordinaryPaths, wantOrdinary) {
+		t.Fatalf("ordinary baseline = %q, want %q", ordinaryPaths, wantOrdinary)
+	}
+	ordinaryHash := Hash(root, ordinaryPaths)
+
+	// Publish exact mixed proposal for repair.
+	b64 := base64.StdEncoding.EncodeToString
+	sidecar := IntentDir("repair") + "/protected-changes.json"
+	proposal := fmt.Sprintf(`[{"path":%q,"before":%q,"after":%q},{"path":%q,"before":%q,"after":%q}]`,
+		FeaturePath("canon"), b64([]byte("Feature: Canon\n  Scenario: s\n    Then canon\n")), b64([]byte("Feature: Canon\n  Scenario: s\n    Then fixed\n")),
+		driver, b64([]byte("package main\n")), b64([]byte("package main\n// v2\n")),
+	)
+	writeFile(t, root, sidecar, proposal)
+
+	paths, err := Baseline(root, "repair", cfg)
+	if err != nil {
+		t.Fatalf("Baseline with historical coverage: %v", err)
+	}
+	wantPrefix := []string{
+		IntentMDPath("repair"), FeaturePath("repair"), "features/steps/repair_steps.js", sharedOwn,
+		sidecar, ConfigPath, "guard.cfg",
+	}
+	if len(paths) <= len(wantPrefix) || !slices.Equal(paths[:len(wantPrefix)], wantPrefix) {
+		t.Fatalf("ordinary order not retained: got %q, want prefix %q", paths, wantPrefix)
+	}
+	wantExtra := []string{
+		IntentMDPath("canon"), FeaturePath("canon"), IntentDir("canon") + "/notes.txt", IntentDir("canon") + "/protected-changes.json",
+		IntentMDPath("context"), FeaturePath("context"), sibling, driver, sharedHist,
+	}
+	slices.Sort(wantExtra)
+	if !slices.Equal(paths[len(wantPrefix):], wantExtra) {
+		t.Fatalf("historical extra = %q, want %q", paths[len(wantPrefix):], wantExtra)
+	}
+	if slices.Contains(paths, FeaturePath("third")) || slices.Contains(paths, IntentMDPath("third")) {
+		t.Fatalf("historical proposal recursion leaked third Intent: %q", paths)
+	}
+	hash := Hash(root, paths)
+	if hash == ordinaryHash {
+		t.Fatal("expanded baseline hash matched ordinary hash")
+	}
+
+	// WritePackageFacts records sorted paths and sha256.
+	if err := WritePackageFacts(root, "repair", cfg); err != nil {
+		t.Fatal(err)
+	}
+	var facts struct {
+		Paths        []string `json:"paths"`
+		SHA256       string   `json:"sha256"`
+		PackageState string   `json:"package_state"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(root, ".kogen/local/packages/repair.json"))), &facts); err != nil {
+		t.Fatal(err)
+	}
+	wantSorted := slices.Clone(paths)
+	slices.Sort(wantSorted)
+	if !slices.Equal(facts.Paths, wantSorted) || facts.SHA256 != hash || facts.PackageState != "valid" {
+		t.Fatalf("facts = %+v, want paths %q hash %s", facts, wantSorted, hash)
+	}
+
+	// ResolveReplay without registered inputs preserves Baseline paths and Hash.
+	res, refusal := ResolveReplay(root, "repair", cfg)
+	if refusal != nil || res.Spec != nil || !slices.Equal(res.Paths, paths) || res.Hash != hash {
+		t.Fatalf("ResolveReplay legacy = %+v, %v", res, refusal)
+	}
+
+	// Receipt capture, approval binding, refresh and correction carry the expanded membership.
+	origin, err := CaptureOrigin(root, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CaptureSource(root, "repair", cfg, ShapeSource{Request: "Repair", Origin: origin}); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := BindSource(root, "repair")
+	if err != nil || ref == nil || ref.ContractSHA256 != hash {
+		t.Fatalf("BindSource = %+v, %v (want %s)", ref, err, hash)
+	}
+	if resolved, err := ResolveApproval(root, "repair", &Approval{Slug: "repair", SHA256: hash, SourceProvenance: ref.Map()}); err != nil || !resolved.Equal(ref) {
+		t.Fatalf("ResolveApproval = %+v, %v", resolved, err)
+	}
+
+	// Editing a historical sibling changes the contract hash and transitions through RefreshSource and RefineSource.
+	writeFile(t, root, sibling, "// sibling edited\n")
+	paths2, err := Baseline(root, "repair", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash2 := Hash(root, paths2)
+	if hash2 == hash {
+		t.Fatal("sibling edit did not change hash")
+	}
+	refreshed, err := RefreshSource(root, "repair", hash2, ref)
+	if err != nil || refreshed.ContractSHA256 != hash2 {
+		t.Fatalf("RefreshSource = %+v, %v", refreshed, err)
+	}
+
+	writeFile(t, root, IntentMDPath("repair"), strings.Replace(repairMD, "Addressed historical coverage.", "Addressed historical coverage and refine.", 1))
+	paths3, err := Baseline(root, "repair", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash3 := Hash(root, paths3)
+	refined, err := RefineSource(root, "repair", NewSourceRequest("clarify", ""), hash2, refreshed)
+	if err != nil || refined.ContractSHA256 != hash3 {
+		t.Fatalf("RefineSource = %+v, %v (want %s)", refined, err, hash3)
+	}
+
+	// ResolveReplay with registered inputs keeps versioned additions and sorting over the historical baseline.
+	writeFile(t, root, "replay/input.txt", "ready\n")
+	specBytes, err := EncodeReplaySpec(ReplaySpec{
+		Version:     ReplayVersion,
+		Slug:        "repair",
+		Inputs:      []string{"replay/input.txt"},
+		Obligations: []ReplayObligation{{Path: "checkOne", Check: "test"}},
+	}, "repair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, ReplaySpecPath("repair"), string(specBytes))
+	resV, refusal := ResolveReplay(root, "repair", cfg)
+	if refusal != nil || resV.Spec == nil {
+		t.Fatalf("ResolveReplay versioned refused: %v", refusal)
+	}
+	wantVersioned := uniqStrings(append(slices.Clone(paths3), ReplaySpecPath("repair"), "replay/input.txt"))
+	slices.Sort(wantVersioned)
+	if !slices.Equal(resV.Paths, wantVersioned) || resV.Hash != Hash(root, wantVersioned) {
+		t.Fatalf("versioned replay paths = %q (hash %s), want %q (hash %s)", resV.Paths, resV.Hash, wantVersioned, Hash(root, wantVersioned))
+	}
+
+	// Fail closed on invalid historical expansion.
+	writeFile(t, root, sidecar, `[]`)
+	if got, err := Baseline(root, "repair", cfg); err == nil || got != nil {
+		t.Fatalf("invalid historical proposal did not fail closed: %q, %v", got, err)
+	}
 }

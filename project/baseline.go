@@ -27,7 +27,28 @@ import (
 // The team lineup is opt-in: it is left out only when the project has no such file (Lstat reports
 // that it does not exist) and no `protect` pattern lists it. The host-local lineup and checks files
 // are never added.
+//
+// When the Intent carries an exact protected replacement proposal on disk, the ordinary list is
+// extended once with the automatic coverage of the historical owners its rows reach (see
+// historicalCoverage). Without a proposal the ordinary order, hashes and acceptance are unchanged.
 func Baseline(root, slug string, cfg *Config) ([]string, error) {
+	paths, err := ordinaryBaseline(root, slug, cfg)
+	if err != nil || !intentSlugPath(slug) {
+		return paths, err
+	}
+	data, info, err := readProtectedDiff(root, slug, nil)
+	if err != nil {
+		return nil, err
+	}
+	if data == nil {
+		return paths, nil
+	}
+	return historicalCoverage(root, slug, paths, data, info)
+}
+
+// ordinaryBaseline is the baseline without the historical replacement extension: the Intent's own
+// automatic coverage, the project configuration, the protect matches and the team models file.
+func ordinaryBaseline(root, slug string, cfg *Config) ([]string, error) {
 	var intentFiles []string
 	dir := filepath.Join(root, IntentDir(slug))
 	walkErr := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
