@@ -1,0 +1,82 @@
+{
+  "correct": {
+    "files": {
+      "project/config.go": {
+        "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -131,7 +131,7 @@\n // absent), environment/project_config_unreadable (it exists but cannot be read),\n // environment/old_kogen_config and environment/project_config_invalid. A models file or local\n // checks file with no directory entry is skipped; none is ever written.\n-func LoadConfig(root string) (*Config, error) {\n+func LoadConfig(root string, session ...*sys.Session) (*Config, error) {\n \tfile := filepath.Join(root, ConfigPath)\n \tif _, err := os.Lstat(file); err != nil && os.IsNotExist(err) {\n \t\treturn nil, sys.Fail(\"environment\", \"not_initialized\", root+\" has no .kogen/project.yaml; run kogen init\", 3)\n@@ -149,7 +149,11 @@\n \tif err != nil {\n \t\treturn nil, err\n \t}\n-\tif err := applyFiles(root, cfg); err != nil {\n+\tvar s *sys.Session\n+\tif len(session) > 0 {\n+\t\ts = session[0]\n+\t}\n+\tif err := applyFiles(root, cfg, s); err != nil {\n \t\treturn nil, err\n \t}\n \t_, _ = Protected(root, cfg)\n@@ -160,7 +164,7 @@\n // configuration: each role of a models file replaces the whole role, each local check replaces\n // the command of the committed check with that name. The first failing file is the only one\n // reported.\n-func applyFiles(root string, cfg *Config) error {\n+func applyFiles(root string, cfg *Config, s *sys.Session) error {\n \tlocalFile := func(rel string) (string, bool, error) {\n \t\tb, err := os.ReadFile(filepath.Join(root, rel))\n \t\tif err != nil {\n@@ -173,6 +177,7 @@\n \t\t}\n \t\treturn string(b), true, nil\n \t}\n+\thasModelsFile := false\n \tfor _, rel := range []string{ModelsPath, LocalModelsPath} {\n \t\ttext, found, err := localFile(rel)\n \t\tif err != nil {\n@@ -181,6 +186,7 @@\n \t\tif !found {\n \t\t\tcontinue\n \t\t}\n+\t\thasModelsFile = true\n \t\troles, problems := parseModelsFile(text)\n \t\tif len(problems) > 0 {\n \t\t\treturn configProblems(filepath.Join(root, rel), problems)\n@@ -213,5 +219,12 @@\n \t\t\t}\n \t\t}\n \t}\n+\tif !hasModelsFile && s != nil {\n+\t\troles, err := selectSavedRoute(s)\n+\t\tif err != nil {\n+\t\t\treturn err\n+\t\t}\n+\t\tcfg.Models = roles\n+\t}\n \treturn nil\n }\n"
+      },
+      "project/route.go": "package project\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"path/filepath\"\n\t\"strings\"\n\n\t\"github.com/KogenAI/kogen-loop/provider\"\n\t\"github.com/KogenAI/kogen-loop/sys\"\n)\n\nconst (\n\tclaudeCodeDefaultModel  = \"claude-sonnet-5-5\"\n\tantigravityDefaultModel = \"gemini-4-neon\"\n)\n\ntype savedRoute struct {\n\tname     string\n\tprovider string\n\texecutor string\n\tmodel    string\n}\n\nfunc (r savedRoute) models() map[string]Role {\n\tif r.name == DefaultProvider {\n\t\treturn DefaultModels()\n\t}\n\tbuildEffort := \"medium\"\n\tif r.name == \"opencode-go\" {\n\t\tbuildEffort = \"default\"\n\t}\n\treturn map[string]Role{\n\t\t\"shape\":  {Provider: r.provider, Executor: r.executor, Model: r.model, Effort: \"high\"},\n\t\t\"build\":  {Provider: r.provider, Executor: r.executor, Model: r.model, Effort: buildEffort},\n\t\t\"review\": {Provider: r.provider, Executor: r.executor, Model: r.model, Effort: \"high\"},\n\t}\n}\n\nfunc selectSavedRoute(s *sys.Session) (map[string]Role, error) {\n\thome, ok := s.LookupEnv(\"HOME\")\n\tif !ok {\n\t\thome, _ = os.UserHomeDir()\n\t}\n\tpathEnv := s.Getenv(\"PATH\")\n\tenvRoute := strings.TrimSpace(s.Getenv(\"KOGEN_INIT_ROUTE\"))\n\n\tif envRoute == ExecutorAntigravity {\n\t\tif findOnPATH(pathEnv, \"agy\") {\n\t\t\treportRoute(s, ExecutorAntigravity, \"KOGEN_INIT_ROUTE\")\n\t\t\treturn antigravityRoute().models(), nil\n\t\t}\n\t\treturn nil, sys.Fail(\"provider\", \"selection_required\", \"KOGEN_INIT_ROUTE=antigravity requires agy on PATH\", 4)\n\t}\n\n\troutes := savedRoutes(home)\n\tif envRoute != \"\" {\n\t\tfor _, r := range routes {\n\t\t\tif r.name == envRoute {\n\t\t\t\treportRoute(s, r.name, \"KOGEN_INIT_ROUTE\")\n\t\t\t\treturn r.models(), nil\n\t\t\t}\n\t\t}\n\t\treturn nil, sys.Fail(\"provider\", \"selection_required\", fmt.Sprintf(\"KOGEN_INIT_ROUTE=%s is not among the saved routes (%s)\", envRoute, routeNames(routes)), 4)\n\t}\n\n\tif len(routes) == 1 {\n\t\treportRoute(s, routes[0].name, \"only saved login\")\n\t\treturn routes[0].models(), nil\n\t}\n\tif len(routes) > 1 {\n\t\treportRoute(s, routes[0].name, fmt.Sprintf(\"first of %s saved logins; pin one in %s\", routeNames(routes), ModelsPath))\n\t\treturn routes[0].models(), nil\n\t}\n\n\tif findOnPATH(pathEnv, \"agy\") {\n\t\treportRoute(s, ExecutorAntigravity, \"no saved login; agy found on PATH\")\n\t\treturn antigravityRoute().models(), nil\n\t}\n\n\treturn nil, noSavedRouteError()\n}\n\nfunc antigravityRoute() savedRoute {\n\treturn savedRoute{name: ExecutorAntigravity, executor: ExecutorAntigravity, model: antigravityDefaultModel}\n}\n\nfunc savedRoutes(home string) []savedRoute {\n\tvar routes []savedRoute\n\tfor _, info := range provider.Catalog() {\n\t\tif info.Name == \"openai-compatible\" {\n\t\t\tcontinue\n\t\t}\n\t\tif provider.RequireLogin(home, []provider.Role{{Provider: info.Name}}) != nil {\n\t\t\tcontinue\n\t\t}\n\t\tmodel := \"\"\n\t\tif len(info.Models) > 0 {\n\t\t\tmodel = info.Models[0]\n\t\t}\n\t\troutes = append(routes, savedRoute{name: info.Name, provider: info.Name, model: model})\n\t}\n\tif _, ok := provider.ClaudeCodeToken(home); ok {\n\t\troutes = append(routes, savedRoute{name: ExecutorClaudeCode, executor: ExecutorClaudeCode, model: claudeCodeDefaultModel})\n\t}\n\treturn routes\n}\n\nfunc routeNames(routes []savedRoute) string {\n\tif len(routes) == 0 {\n\t\treturn \"none\"\n\t}\n\tnames := make([]string, len(routes))\n\tfor i, r := range routes {\n\t\tnames[i] = r.name\n\t}\n\treturn strings.Join(names, \", \")\n}\n\nfunc findOnPATH(pathEnv, name string) bool {\n\tfor _, dir := range filepath.SplitList(pathEnv) {\n\t\tif dir == \"\" {\n\t\t\tdir = \".\"\n\t\t}\n\t\tinfo, err := os.Stat(filepath.Join(dir, name))\n\t\tif err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n\nfunc reportRoute(s *sys.Session, route, why string) {\n\tif s.Stderr != nil {\n\t\ts.Progress(fmt.Sprintf(\"kogen: no lineup file; using %s (%s)\", route, why))\n\t}\n}\n\nfunc noSavedRouteError() error {\n\tvar names []string\n\tvar lines []string\n\tfor _, info := range provider.Catalog() {\n\t\tif info.Name == \"openai-compatible\" {\n\t\t\tcontinue\n\t\t}\n\t\tnames = append(names, info.Name)\n\t\tlines = append(lines, \"kogen provider login \"+info.Name)\n\t}\n\tlines = append(lines, \"kogen provider login \"+provider.ClaudeCodeName)\n\te := sys.Fail(\"provider\", \"login\", fmt.Sprintf(\"no lineup file and no saved login (%s, %s token) or agy on PATH\", strings.Join(names, \", \"), provider.ClaudeCodeName), 4)\n\te.Lines = append([]string{\"sign in with one of:\"}, lines...)\n\te.Lines = append(e.Lines, \"or install agy on PATH\")\n\treturn e\n}\n"
+    }
+  },
+  "wrong": [
+    {
+      "name": "falls back to DefaultModels when no route is saved",
+      "scenario": "No saved login and no agy on PATH fails with provider login",
+      "step": "Then lineup-from-saved-logins: LoadConfig refuses with class \"provider\" reason \"login\" exit 4 mentioning \"chatgpt,supergrok,opencode-go,anthropic,claude-code,agy,PATH,kogen provider login\"",
+      "files": {
+        "project/route.go": {
+          "patch": "--- a/project/route.go\n+++ b/project/route.go\n@@ -76,7 +76,7 @@\n \t\treturn antigravityRoute().models(), nil\n \t}\n \n-\treturn nil, noSavedRouteError()\n+\treturn DefaultModels(), nil\n }\n \n func antigravityRoute() savedRoute {\n"
+        }
+      }
+    },
+    {
+      "name": "prefers agy on PATH over a saved login",
+      "scenario": "A saved login wins over agy on PATH",
+      "step": "Then lineup-from-saved-logins: the loaded roles match:",
+      "files": {
+        "project/route.go": {
+          "patch": "--- a/project/route.go\n+++ b/project/route.go\n@@ -64,6 +64,11 @@\n \t\treturn nil, sys.Fail(\"provider\", \"selection_required\", fmt.Sprintf(\"KOGEN_INIT_ROUTE=%s is not among the saved routes (%s)\", envRoute, routeNames(routes)), 4)\n \t}\n \n+\tif findOnPATH(pathEnv, \"agy\") {\n+\t\treportRoute(s, ExecutorAntigravity, \"no saved login; agy found on PATH\")\n+\t\treturn antigravityRoute().models(), nil\n+\t}\n+\n \tif len(routes) == 1 {\n \t\treportRoute(s, routes[0].name, \"only saved login\")\n \t\treturn routes[0].models(), nil\n"
+        }
+      }
+    },
+    {
+      "name": "ignores KOGEN_INIT_ROUTE when multiple routes are saved",
+      "scenario": "KOGEN_INIT_ROUTE selects the second saved route",
+      "step": "Then lineup-from-saved-logins: the loaded roles match:",
+      "files": {
+        "project/route.go": {
+          "patch": "--- a/project/route.go\n+++ b/project/route.go\n@@ -55,14 +55,6 @@\n \t}\n \n \troutes := savedRoutes(home)\n-\tif envRoute != \"\" {\n-\t\tfor _, r := range routes {\n-\t\t\tif r.name == envRoute {\n-\t\t\t\treportRoute(s, r.name, \"KOGEN_INIT_ROUTE\")\n-\t\t\t\treturn r.models(), nil\n-\t\t\t}\n-\t\t}\n-\t\treturn nil, sys.Fail(\"provider\", \"selection_required\", fmt.Sprintf(\"KOGEN_INIT_ROUTE=%s is not among the saved routes (%s)\", envRoute, routeNames(routes)), 4)\n-\t}\n \n \tif len(routes) == 1 {\n \t\treportRoute(s, routes[0].name, \"only saved login\")\n"
+        }
+      }
+    },
+    {
+      "name": "omits progress line when selecting a route",
+      "scenario": "Only the claude-code token saved with no models file",
+      "step": "And lineup-from-saved-logins: the session progress is exactly one line \"kogen: no lineup file; using claude-code (only saved login)\"",
+      "files": {
+        "project/route.go": {
+          "patch": "--- a/project/route.go\n+++ b/project/route.go\n@@ -126,9 +126,6 @@\n }\n \n func reportRoute(s *sys.Session, route, why string) {\n-\tif s.Stderr != nil {\n-\t\ts.Progress(fmt.Sprintf(\"kogen: no lineup file; using %s (%s)\", route, why))\n-\t}\n }\n \n func noSavedRouteError() error {\n"
+        }
+      }
+    },
+    {
+      "name": "maps opencode-go build effort to medium instead of default",
+      "scenario": "Opencode-go saved login maps build effort to default",
+      "step": "Then lineup-from-saved-logins: the loaded roles match:",
+      "files": {
+        "project/route.go": {
+          "patch": "--- a/project/route.go\n+++ b/project/route.go\n@@ -28,9 +28,6 @@\n \t\treturn DefaultModels()\n \t}\n \tbuildEffort := \"medium\"\n-\tif r.name == \"opencode-go\" {\n-\t\tbuildEffort = \"default\"\n-\t}\n \treturn map[string]Role{\n \t\t\"shape\":  {Provider: r.provider, Executor: r.executor, Model: r.model, Effort: \"high\"},\n \t\t\"build\":  {Provider: r.provider, Executor: r.executor, Model: r.model, Effort: buildEffort},\n"
+        }
+      }
+    },
+    {
+      "name": "runs runtime route selection even when a models file exists",
+      "scenario": "Team models file present keeps defaults for unnamed roles and reports no route",
+      "step": "Then lineup-from-saved-logins: the loaded roles match:",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -219,7 +219,8 @@\n \t\t\t}\n \t\t}\n \t}\n-\tif !hasModelsFile && s != nil {\n+\t_ = hasModelsFile\n+\tif s != nil {\n \t\troles, err := selectSavedRoute(s)\n \t\tif err != nil {\n \t\t\treturn err\n"
+        }
+      }
+    },
+    {
+      "name": "omits claude-code and agy from the no-login error message",
+      "scenario": "No saved login and no agy on PATH fails with provider login",
+      "step": "Then lineup-from-saved-logins: LoadConfig refuses with class \"provider\" reason \"login\" exit 4 mentioning \"chatgpt,supergrok,opencode-go,anthropic,claude-code,agy,PATH,kogen provider login\"",
+      "files": {
+        "project/route.go": {
+          "patch": "--- a/project/route.go\n+++ b/project/route.go\n@@ -139,10 +139,8 @@\n \t\tnames = append(names, info.Name)\n \t\tlines = append(lines, \"kogen provider login \"+info.Name)\n \t}\n-\tlines = append(lines, \"kogen provider login \"+provider.ClaudeCodeName)\n-\te := sys.Fail(\"provider\", \"login\", fmt.Sprintf(\"no lineup file and no saved login (%s, %s token) or agy on PATH\", strings.Join(names, \", \"), provider.ClaudeCodeName), 4)\n+\te := sys.Fail(\"provider\", \"login\", fmt.Sprintf(\"no lineup file and no saved login (%s)\", strings.Join(names, \", \")), 4)\n \te.Lines = append([]string{\"sign in with one of:\"}, lines...)\n-\te.Lines = append(e.Lines, \"or install agy on PATH\")\n \treturn e\n }\n"
+        }
+      }
+    }
+  ]
+}

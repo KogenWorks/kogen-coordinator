@@ -125,13 +125,21 @@ func (c *Config) NamedCommands() []NamedCommand {
 
 // LoadConfig reads and validates the configuration of an initialized project, then takes every
 // model role from the models files: the defaults, then the team file ModelsPath, then the
-// host-local LocalModelsPath, each role a file names replacing the whole role. It then applies
-// the host-local check commands (LocalChecksPath). Files are read in that precedence order and the
-// first failure is the only one reported: errors are environment/not_initialized (the file is
-// absent), environment/project_config_unreadable (it exists but cannot be read),
-// environment/old_kogen_config and environment/project_config_invalid. A models file or local
-// checks file with no directory entry is skipped; none is ever written.
-func LoadConfig(root string) (*Config, error) {
+// host-local LocalModelsPath, each role a file names replacing the whole role. When neither
+// models file exists and a non-nil session is provided, roles are selected at run time from
+// saved logins or agy on PATH (and reported once via Session.Progress) after the committed
+// config and local checks validate. It then applies the host-local check commands
+// (LocalChecksPath). Files are read in that precedence order and the first failure is the only
+// one reported: errors are environment/not_initialized (the file is absent),
+// environment/project_config_unreadable (it exists but cannot be read),
+// environment/old_kogen_config, environment/project_config_invalid,
+// provider/selection_required and provider/login. A models file or local checks file with no
+// directory entry is skipped; none is ever written.
+func LoadConfig(root string, session ...*sys.Session) (*Config, error) {
+	var s *sys.Session
+	if len(session) > 0 {
+		s = session[0]
+	}
 	file := filepath.Join(root, ConfigPath)
 	if _, err := os.Lstat(file); err != nil && os.IsNotExist(err) {
 		return nil, sys.Fail("environment", "not_initialized", root+" has no .kogen/project.yaml; run kogen init", 3)
@@ -149,7 +157,7 @@ func LoadConfig(root string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := applyFiles(root, cfg); err != nil {
+	if err := applyFiles(root, cfg, s); err != nil {
 		return nil, err
 	}
 	_, _ = Protected(root, cfg)
@@ -158,9 +166,10 @@ func LoadConfig(root string) (*Config, error) {
 
 // applyFiles applies the models files and the host-local checks over a validated committed
 // configuration: each role of a models file replaces the whole role, each local check replaces
-// the command of the committed check with that name. The first failing file is the only one
-// reported.
-func applyFiles(root string, cfg *Config) error {
+// the command of the committed check with that name. When neither models file exists and s is
+// non-nil, it selects a runtime route after local checks validate and reports it on s.Progress.
+// The first failing file is the only one reported.
+func applyFiles(root string, cfg *Config, s *sys.Session) error {
 	localFile := func(rel string) (string, bool, error) {
 		b, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
@@ -173,6 +182,7 @@ func applyFiles(root string, cfg *Config) error {
 		}
 		return string(b), true, nil
 	}
+	hasModelsFile := false
 	for _, rel := range []string{ModelsPath, LocalModelsPath} {
 		text, found, err := localFile(rel)
 		if err != nil {
@@ -181,6 +191,7 @@ func applyFiles(root string, cfg *Config) error {
 		if !found {
 			continue
 		}
+		hasModelsFile = true
 		roles, problems := parseModelsFile(text)
 		if len(problems) > 0 {
 			return configProblems(filepath.Join(root, rel), problems)
@@ -212,6 +223,14 @@ func applyFiles(root string, cfg *Config) error {
 				cfg.Checks[i].ParallelGroup = ""
 			}
 		}
+	}
+	if !hasModelsFile && s != nil {
+		route, why, err := selectRuntimeRoute(s)
+		if err != nil {
+			return err
+		}
+		cfg.Models = route.models()
+		s.Progress(fmt.Sprintf("kogen: no lineup file; using %s (%s)", route.name, why))
 	}
 	return nil
 }
