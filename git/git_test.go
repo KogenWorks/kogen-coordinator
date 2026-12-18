@@ -179,6 +179,86 @@ func TestTrackedAndIgnored(t *testing.T) {
 	}
 }
 
+func TestUnignored(t *testing.T) {
+	cases := []struct {
+		name      string
+		setup     func(t *testing.T) *Repo
+		want      []string
+		wantError bool
+	}{
+		{
+			name: "tracked and untracked excluding ignored",
+			setup: func(t *testing.T) *Repo {
+				t.Helper()
+				f := newFixture(t)
+				f.write(t, "tracked.txt", "x\n")
+				f.git(t, "add", "tracked.txt")
+				f.git(t, "commit", "-qm", "track")
+				f.write(t, ".gitignore", "ignored.txt\n")
+				f.write(t, "untracked.txt", "x\n")
+				f.write(t, "ignored.txt", "x\n")
+				return f.Repo
+			},
+			want: []string{".gitignore", "README.md", "tracked.txt", "untracked.txt"},
+		},
+		{
+			name: "preserves spaces and newlines",
+			setup: func(t *testing.T) *Repo {
+				t.Helper()
+				f := newFixture(t)
+				f.write(t, "dir/with space.txt", "x\n")
+				f.git(t, "add", "dir/with space.txt")
+				f.git(t, "commit", "-qm", "space")
+				f.write(t, "line one\nline two.txt", "x\n")
+				return f.Repo
+			},
+			want: []string{"README.md", "dir/with space.txt", "line one\nline two.txt"},
+		},
+		{
+			name: "empty repository",
+			setup: func(t *testing.T) *Repo {
+				t.Helper()
+				dir := t.TempDir()
+				env := testEnv()
+				run(t, dir, env, "init", "-q")
+				return New(dir, env)
+			},
+		},
+		{
+			name: "outside repository returns git error",
+			setup: func(t *testing.T) *Repo {
+				t.Helper()
+				dir := t.TempDir()
+				return New(dir, testEnv("GIT_CEILING_DIRECTORIES="+filepath.Dir(dir)))
+			},
+			wantError: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.setup(t)
+			got, err := r.Unignored()
+			if tc.wantError {
+				var ce *CommandError
+				if !errors.As(err, &ce) {
+					t.Fatalf("Unignored() error got %v, want *CommandError", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Unignored() error got %v, want nil", err)
+			}
+			gotSorted := slices.Clone(got)
+			wantSorted := slices.Clone(tc.want)
+			slices.Sort(gotSorted)
+			slices.Sort(wantSorted)
+			if !slices.Equal(gotSorted, wantSorted) {
+				t.Fatalf("Unignored() got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolveRefusesOptionLikeRevisions(t *testing.T) {
 	f := newFixture(t)
 	head := f.Head()

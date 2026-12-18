@@ -1,0 +1,61 @@
+{
+  "correct": {
+    "files": {
+      "git/git.go": {
+        "patch": "--- a/git/git.go\n+++ b/git/git.go\n@@ -682,6 +682,11 @@ func (r *Repo) Tracked() ([]string, error) {\n \treturn splitNUL(out), err\n }\n \n+func (r *Repo) Unignored() ([]string, error) {\n+\tout, err := r.ok(nil, \"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\")\n+\treturn splitNUL(out), err\n+}\n+\n // Ignored returns those of paths that Git ignores, by the ignore rules alone (also for\n // tracked files).\n func (r *Repo) Ignored(paths ...string) ([]string, error) {\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "omit-exclude-standard",
+      "scenario": "List tracked and untracked files while excluding ignored files",
+      "step": "Then coordinator-git-lists-unignored-files: Unignored succeeds with paths",
+      "files": {
+        "git/git.go": {
+          "patch": "--- a/git/git.go\n+++ b/git/git.go\n@@ -685,4 +685,4 @@ func (r *Repo) Tracked() ([]string, error) {\n func (r *Repo) Unignored() ([]string, error) {\n-\tout, err := r.ok(nil, \"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\")\n+\tout, err := r.ok(nil, \"ls-files\", \"-z\", \"--cached\", \"--others\")\n \treturn splitNUL(out), err\n }\n"
+        }
+      }
+    },
+    {
+      "name": "omit-others",
+      "scenario": "List tracked and untracked files while excluding ignored files",
+      "step": "Then coordinator-git-lists-unignored-files: Unignored succeeds with paths",
+      "files": {
+        "git/git.go": {
+          "patch": "--- a/git/git.go\n+++ b/git/git.go\n@@ -685,4 +685,4 @@ func (r *Repo) Tracked() ([]string, error) {\n func (r *Repo) Unignored() ([]string, error) {\n-\tout, err := r.ok(nil, \"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\")\n+\tout, err := r.ok(nil, \"ls-files\", \"-z\", \"--cached\", \"--exclude-standard\")\n \treturn splitNUL(out), err\n }\n"
+        }
+      }
+    },
+    {
+      "name": "split-newlines-without-z",
+      "scenario": "Preserve paths containing a space or a newline",
+      "step": "Then coordinator-git-lists-unignored-files: Unignored succeeds with paths",
+      "files": {
+        "git/git.go": {
+          "patch": "--- a/git/git.go\n+++ b/git/git.go\n@@ -685,4 +685,10 @@ func (r *Repo) Tracked() ([]string, error) {\n func (r *Repo) Unignored() ([]string, error) {\n-\tout, err := r.ok(nil, \"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\")\n-\treturn splitNUL(out), err\n+\tout, err := r.ok(nil, \"ls-files\", \"--cached\", \"--others\", \"--exclude-standard\")\n+\tvar paths []string\n+\tfor _, p := range strings.Split(out, \"\\n\") {\n+\t\tif p != \"\" {\n+\t\t\tpaths = append(paths, p)\n+\t\t}\n+\t}\n+\treturn paths, err\n }\n"
+        }
+      }
+    },
+    {
+      "name": "empty-repo-returns-empty-entry",
+      "scenario": "Return no paths and no error in an empty repository",
+      "step": "Then coordinator-git-lists-unignored-files: Unignored succeeds with paths",
+      "files": {
+        "git/git.go": {
+          "patch": "--- a/git/git.go\n+++ b/git/git.go\n@@ -685,4 +685,4 @@ func (r *Repo) Tracked() ([]string, error) {\n func (r *Repo) Unignored() ([]string, error) {\n \tout, err := r.ok(nil, \"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\")\n-\treturn splitNUL(out), err\n+\treturn strings.Split(out, \"\\x00\"), err\n }\n"
+        }
+      }
+    },
+    {
+      "name": "swallow-git-error",
+      "scenario": "Return an error when Git fails",
+      "step": "Then coordinator-git-lists-unignored-files: Unignored returns an error",
+      "files": {
+        "git/git.go": {
+          "patch": "--- a/git/git.go\n+++ b/git/git.go\n@@ -685,4 +685,4 @@ func (r *Repo) Tracked() ([]string, error) {\n func (r *Repo) Unignored() ([]string, error) {\n-\tout, err := r.ok(nil, \"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\")\n-\treturn splitNUL(out), err\n+\tout, _ := r.ok(nil, \"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\")\n+\treturn splitNUL(out), nil\n }\n"
+        }
+      }
+    }
+  ]
+}
