@@ -1,0 +1,81 @@
+{
+  "correct": {
+    "files": {
+      "project/config.go": {
+        "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -9,13 +9,16 @@\n \t\"errors\"\n \t\"fmt\"\n \t\"io/fs\"\n+\t\"math\"\n \t\"net/url\"\n \t\"os\"\n \t\"path/filepath\"\n \t\"regexp\"\n \t\"slices\"\n \t\"sort\"\n+\t\"strconv\"\n \t\"strings\"\n+\t\"time\"\n \n \t\"github.com/KogenAI/kogen-loop/sys\"\n )\n@@ -65,9 +68,19 @@\n \tParallelGroup string `json:\",omitempty\"`\n }\n \n-// Acceptance is the acceptance command and the folder shaping writes step files to\n-// (`commands.acceptance`). Either may be empty while it is not configured.\n-type Acceptance struct{ Run, StepsDir string }\n+// DefaultAcceptanceTimeout is the default wall-time limit for running the acceptance command\n+// when commands.acceptance.timeout is omitted.\n+const DefaultAcceptanceTimeout = 30 * time.Minute\n+\n+// Acceptance is the acceptance command, the folder shaping writes step files to, and the\n+// wall-time limit (`commands.acceptance`). Run or StepsDir may be empty while it is not\n+// configured. Timeout is 0 with TimeoutExplicit true when configured as none.\n+type Acceptance struct {\n+\tRun             string\n+\tStepsDir        string\n+\tTimeout         time.Duration\n+\tTimeoutExplicit bool\n+}\n \n // Config is a validated `.kogen/project.yaml` (SET-8). Its Models come from the models files\n // (ModelsPath, LocalModelsPath), never from `.kogen/project.yaml`.\n@@ -422,31 +435,85 @@\n \t}\n }\n \n+var acceptanceTimeoutRe = regexp.MustCompile(`^([0-9]+)([smh])$`)\n+\n+func parseAcceptanceTimeout(n *yamlNode) (time.Duration, bool) {\n+\tif n.kind != kindScalar || n.null || !isString(n) {\n+\t\treturn 0, false\n+\t}\n+\tif n.text == \"none\" {\n+\t\treturn 0, true\n+\t}\n+\tm := acceptanceTimeoutRe.FindStringSubmatch(n.text)\n+\tif m == nil {\n+\t\treturn 0, false\n+\t}\n+\tv, err := strconv.ParseInt(m[1], 10, 64)\n+\tif err != nil || v <= 0 {\n+\t\treturn 0, false\n+\t}\n+\tvar unit time.Duration\n+\tswitch m[2] {\n+\tcase \"s\":\n+\t\tunit = time.Second\n+\tcase \"m\":\n+\t\tunit = time.Minute\n+\tcase \"h\":\n+\t\tunit = time.Hour\n+\t}\n+\tif v > math.MaxInt64/int64(unit) {\n+\t\treturn 0, false\n+\t}\n+\treturn time.Duration(v) * unit, true\n+}\n+\n func (v *validator) acceptance(node *yamlNode, c *Config) {\n \tif node.kind != kindMap {\n \t\tv.add(node.line, \"commands.acceptance must be a mapping\")\n \t\treturn\n \t}\n+\tvar timeout time.Duration\n+\ttimeoutExplicit := false\n \tfor _, p := range node.pairs {\n-\t\tif p.key != \"run\" && p.key != \"steps_dir\" {\n+\t\tswitch p.key {\n+\t\tcase \"run\", \"steps_dir\":\n+\t\t\tn := p.node\n+\t\t\tif n.kind != kindScalar || (!n.null && !isString(n)) {\n+\t\t\t\tv.add(p.line, \"commands.acceptance.\"+p.key+\" must be a string or null\")\n+\t\t\t\tcontinue\n+\t\t\t}\n+\t\t\tif n.null {\n+\t\t\t\tcontinue\n+\t\t\t}\n+\t\t\tif c.Acceptance == nil {\n+\t\t\t\tc.Acceptance = &Acceptance{}\n+\t\t\t}\n+\t\t\tif p.key == \"run\" {\n+\t\t\t\tc.Acceptance.Run = n.text\n+\t\t\t} else {\n+\t\t\t\tc.Acceptance.StepsDir = strings.TrimRight(n.text, \"/\")\n+\t\t\t}\n+\t\tcase \"timeout\":\n+\t\t\td, ok := parseAcceptanceTimeout(p.node)\n+\t\t\tif !ok {\n+\t\t\t\tv.add(p.line, \"commands.acceptance.timeout must be a positive duration (e.g. 90s, 45m, 2h) or none\")\n+\t\t\t\tcontinue\n+\t\t\t}\n+\t\t\tif c.Acceptance == nil {\n+\t\t\t\tc.Acceptance = &Acceptance{}\n+\t\t\t}\n+\t\t\ttimeout = d\n+\t\t\ttimeoutExplicit = true\n+\t\tdefault:\n \t\t\tv.add(p.line, \"unknown key \"+p.key)\n-\t\t\tcontinue\n \t\t}\n-\t\tn := p.node\n-\t\tif n.kind != kindScalar || (!n.null && !isString(n)) {\n-\t\t\tv.add(p.line, \"commands.acceptance.\"+p.key+\" must be a string or null\")\n-\t\t\tcontinue\n-\t\t}\n-\t\tif n.null {\n-\t\t\tcontinue\n-\t\t}\n-\t\tif c.Acceptance == nil {\n-\t\t\tc.Acceptance = &Acceptance{}\n-\t\t}\n-\t\tif p.key == \"run\" {\n-\t\t\tc.Acceptance.Run = n.text\n+\t}\n+\tif c.Acceptance != nil {\n+\t\tif timeoutExplicit {\n+\t\t\tc.Acceptance.Timeout = timeout\n+\t\t\tc.Acceptance.TimeoutExplicit = true\n \t\t} else {\n-\t\t\tc.Acceptance.StepsDir = strings.TrimRight(n.text, \"/\")\n+\t\t\tc.Acceptance.Timeout = DefaultAcceptanceTimeout\n \t\t}\n \t}\n }\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "wrong default timeout duration when omitted",
+      "scenario": "Omitting acceptance timeout yields the default 30-minute limit and keeps other fields unchanged",
+      "step": "Then acceptance-run-limit-setting: both loaders return an Acceptance limit of \"30m\" not marked explicit",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -70,7 +70,7 @@\n \n // DefaultAcceptanceTimeout is the default wall-time limit for running the acceptance command\n // when commands.acceptance.timeout is omitted.\n-const DefaultAcceptanceTimeout = 30 * time.Minute\n+const DefaultAcceptanceTimeout = 15 * time.Minute\n \n // Acceptance is the acceptance command, the folder shaping writes step files to, and the\n // wall-time limit (`commands.acceptance`). Run or StepsDir may be empty while it is not\n"
+        }
+      }
+    },
+    {
+      "name": "mark omitted timeout as explicit",
+      "scenario": "Omitting acceptance timeout yields the default 30-minute limit and keeps other fields unchanged",
+      "step": "Then acceptance-run-limit-setting: both loaders return an Acceptance limit of \"30m\" not marked explicit",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -514,6 +514,7 @@\n \t\t\tc.Acceptance.TimeoutExplicit = true\n \t\t} else {\n \t\t\tc.Acceptance.Timeout = DefaultAcceptanceTimeout\n+\t\t\tc.Acceptance.TimeoutExplicit = true\n \t\t}\n \t}\n }\n"
+        }
+      }
+    },
+    {
+      "name": "do not mark explicit duration as explicit",
+      "scenario": "Explicit positive acceptance timeout durations are parsed and marked explicit",
+      "step": "Then acceptance-run-limit-setting: both loaders return an Acceptance limit of \"<duration>\" marked explicit",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -511,7 +511,7 @@\n \tif c.Acceptance != nil {\n \t\tif timeoutExplicit {\n \t\t\tc.Acceptance.Timeout = timeout\n-\t\t\tc.Acceptance.TimeoutExplicit = true\n+\t\t\tc.Acceptance.TimeoutExplicit = false\n \t\t} else {\n \t\t\tc.Acceptance.Timeout = DefaultAcceptanceTimeout\n \t\t}\n"
+        }
+      }
+    },
+    {
+      "name": "treat timeout none as the 30-minute default",
+      "scenario": "Explicit none disables the acceptance limit and differs from the default",
+      "step": "Then acceptance-run-limit-setting: both loaders return no Acceptance limit marked explicit and distinct from the default",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -442,7 +442,7 @@\n \t\treturn 0, false\n \t}\n \tif n.text == \"none\" {\n-\t\treturn 0, true\n+\t\treturn DefaultAcceptanceTimeout, true\n \t}\n \tm := acceptanceTimeoutRe.FindStringSubmatch(n.text)\n \tif m == nil {\n"
+        }
+      }
+    },
+    {
+      "name": "accept zero duration instead of refusing it",
+      "scenario": "Invalid acceptance timeout values are refused with line number and guidance",
+      "step": "Then acceptance-run-limit-setting: both loaders refuse the configuration with \"environment/project_config_invalid\", exit 3, line 5, and a message naming \"acceptance.timeout\" and the accepted forms",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -449,7 +449,7 @@\n \t\treturn 0, false\n \t}\n \tv, err := strconv.ParseInt(m[1], 10, 64)\n-\tif err != nil || v <= 0 {\n+\tif err != nil || v < 0 {\n \t\treturn 0, false\n \t}\n \tvar unit time.Duration\n"
+        }
+      }
+    },
+    {
+      "name": "omit acceptance.timeout and accepted forms from refusal message",
+      "scenario": "Invalid acceptance timeout values are refused with line number and guidance",
+      "step": "Then acceptance-run-limit-setting: both loaders refuse the configuration with \"environment/project_config_invalid\", exit 3, line 5, and a message naming \"acceptance.timeout\" and the accepted forms",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -496,7 +496,7 @@\n \t\tcase \"timeout\":\n \t\t\td, ok := parseAcceptanceTimeout(p.node)\n \t\t\tif !ok {\n-\t\t\t\tv.add(p.line, \"commands.acceptance.timeout must be a positive duration (e.g. 90s, 45m, 2h) or none\")\n+\t\t\t\tv.add(p.line, \"invalid timeout value\")\n \t\t\t\tcontinue\n \t\t\t}\n \t\t\tif c.Acceptance == nil {\n"
+        }
+      }
+    },
+    {
+      "name": "alter steps_dir trimming when timeout is omitted",
+      "scenario": "Omitting acceptance timeout yields the default 30-minute limit and keeps other fields unchanged",
+      "step": "And acceptance-run-limit-setting: both loaders keep run, steps_dir, setup, fix, checks, protect and default models unchanged",
+      "files": {
+        "project/config.go": {
+          "patch": "--- a/project/config.go\n+++ b/project/config.go\n@@ -491,7 +491,7 @@\n \t\t\tif p.key == \"run\" {\n \t\t\t\tc.Acceptance.Run = n.text\n \t\t\t} else {\n-\t\t\t\tc.Acceptance.StepsDir = strings.TrimRight(n.text, \"/\")\n+\t\t\t\tc.Acceptance.StepsDir = n.text\n \t\t\t}\n \t\tcase \"timeout\":\n \t\t\td, ok := parseAcceptanceTimeout(p.node)\n"
+        }
+      }
+    }
+  ]
+}

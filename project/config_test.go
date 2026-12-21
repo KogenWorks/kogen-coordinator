@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/KogenAI/kogen-loop/provider"
 	"github.com/KogenAI/kogen-loop/sys"
@@ -94,8 +95,10 @@ func TestRenderConfigBlockCollectionsAndLongValues(t *testing.T) {
 	if !slices.Equal(cfg.Setup, input.Setup) || !slices.Equal(cfg.Fix, input.Fix) || !slices.Equal(cfg.Checks, input.Checks) || !slices.Equal(cfg.Protect, input.Protect) {
 		t.Errorf("round trip lost commands: %+v", cfg)
 	}
-	if *cfg.Acceptance != *input.Acceptance {
-		t.Errorf("acceptance %+v", cfg.Acceptance)
+	wantAcceptance := *input.Acceptance
+	wantAcceptance.Timeout = DefaultAcceptanceTimeout
+	if *cfg.Acceptance != wantAcceptance {
+		t.Errorf("acceptance %+v, want %+v", cfg.Acceptance, wantAcceptance)
 	}
 	if !maps.Equal(cfg.Models, DefaultModels()) {
 		t.Errorf("models = %+v, want the defaults", cfg.Models)
@@ -184,7 +187,7 @@ protect: [".credo.exs", "config/**/*.yaml"]
 	if !slices.Equal(cfg.Checks, []Check{{Name: "test", Run: "mix test"}, {Name: "lint", Run: "mix credo"}}) {
 		t.Errorf("checks %v", cfg.Checks)
 	}
-	if *cfg.Acceptance != (Acceptance{Run: "npx cucumber --format message:$KOGEN_ACCEPTANCE_REPORT", StepsDir: "features/steps"}) {
+	if *cfg.Acceptance != (Acceptance{Run: "npx cucumber --format message:$KOGEN_ACCEPTANCE_REPORT", StepsDir: "features/steps", Timeout: DefaultAcceptanceTimeout}) {
 		t.Errorf("acceptance %+v", cfg.Acceptance)
 	}
 	if !slices.Equal(cfg.Protect, []string{".credo.exs", "config/**/*.yaml"}) {
@@ -280,8 +283,161 @@ func TestParseConfigAcceptanceNull(t *testing.T) {
 		}
 	}
 	half := mustParse(t, "version: 1\ncommands:\n  acceptance:\n    run: x\n")
-	if half.Acceptance == nil || half.Acceptance.Run != "x" || half.AcceptanceConfigured() {
+	if half.Acceptance == nil || half.Acceptance.Run != "x" || half.Acceptance.Timeout != DefaultAcceptanceTimeout || half.Acceptance.TimeoutExplicit || half.AcceptanceConfigured() {
 		t.Errorf("half-configured acceptance %+v", half.Acceptance)
+	}
+}
+
+func TestParseConfigAcceptanceTimeout(t *testing.T) {
+	cases := []struct {
+		name    string
+		text    string
+		wantDur time.Duration
+		wantExp bool
+		wantNil bool
+	}{
+		{
+			name:    "omitted with run and steps_dir defaults to 30m",
+			text:    "version: 1\ncommands:\n  acceptance:\n    run: echo ok\n    steps_dir: features/steps\n",
+			wantDur: DefaultAcceptanceTimeout,
+			wantExp: false,
+		},
+		{
+			name:    "omitted with only run defaults to 30m",
+			text:    "version: 1\ncommands:\n  acceptance:\n    run: echo ok\n",
+			wantDur: DefaultAcceptanceTimeout,
+			wantExp: false,
+		},
+		{
+			name:    "omitted with only steps_dir defaults to 30m",
+			text:    "version: 1\ncommands:\n  acceptance:\n    steps_dir: features/steps\n",
+			wantDur: DefaultAcceptanceTimeout,
+			wantExp: false,
+		},
+		{
+			name:    "null run and steps_dir without timeout stays nil",
+			text:    "version: 1\ncommands:\n  acceptance:\n    run: null\n    steps_dir: null\n",
+			wantNil: true,
+		},
+		{
+			name:    "seconds",
+			text:    "version: 1\ncommands:\n  acceptance:\n    run: echo ok\n    timeout: 90s\n",
+			wantDur: 90 * time.Second,
+			wantExp: true,
+		},
+		{
+			name:    "minutes",
+			text:    "version: 1\ncommands:\n  acceptance:\n    run: echo ok\n    timeout: 45m\n",
+			wantDur: 45 * time.Minute,
+			wantExp: true,
+		},
+		{
+			name:    "hours",
+			text:    "version: 1\ncommands:\n  acceptance:\n    run: echo ok\n    timeout: 2h\n",
+			wantDur: 2 * time.Hour,
+			wantExp: true,
+		},
+		{
+			name:    "quoted duration",
+			text:    "version: 1\ncommands:\n  acceptance:\n    run: echo ok\n    timeout: \"15m\"\n",
+			wantDur: 15 * time.Minute,
+			wantExp: true,
+		},
+		{
+			name:    "none disables limit explicitly",
+			text:    "version: 1\ncommands:\n  acceptance:\n    run: echo ok\n    timeout: none\n",
+			wantDur: 0,
+			wantExp: true,
+		},
+		{
+			name:    "only timeout set",
+			text:    "version: 1\ncommands:\n  acceptance:\n    timeout: 10m\n",
+			wantDur: 10 * time.Minute,
+			wantExp: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ConfigPath, tc.text)
+			parsed := mustParse(t, tc.text)
+			loaded, err := LoadConfig(root)
+			if err != nil {
+				t.Fatalf("LoadConfig error: %v", err)
+			}
+			for _, pair := range []struct {
+				label string
+				cfg   *Config
+			}{
+				{"ParseConfig", parsed},
+				{"LoadConfig", loaded},
+			} {
+				if tc.wantNil {
+					if pair.cfg.Acceptance != nil {
+						t.Errorf("%s: got Acceptance %+v, want nil", pair.label, pair.cfg.Acceptance)
+					}
+					continue
+				}
+				if pair.cfg.Acceptance == nil {
+					t.Fatalf("%s: got nil Acceptance, want timeout %v explicit %v", pair.label, tc.wantDur, tc.wantExp)
+				}
+				if got := pair.cfg.Acceptance.Timeout; got != tc.wantDur {
+					t.Errorf("%s: got Timeout %v, want %v", pair.label, got, tc.wantDur)
+				}
+				if got := pair.cfg.Acceptance.TimeoutExplicit; got != tc.wantExp {
+					t.Errorf("%s: got TimeoutExplicit %v, want %v", pair.label, got, tc.wantExp)
+				}
+			}
+		})
+	}
+}
+
+func TestParseConfigAcceptanceTimeoutInvalid(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+	}{
+		{"zero minutes", "0m"},
+		{"zero seconds", "0s"},
+		{"zero hours", "0h"},
+		{"negative", "-5m"},
+		{"missing unit", "30"},
+		{"unknown unit", "5 weeks"},
+		{"fractional", "1.5h"},
+		{"empty value", ""},
+		{"empty quoted", "''"},
+		{"null", "null"},
+		{"boolean", "true"},
+		{"overflow hours", "999999999999h"},
+		{"overflow parse", "99999999999999999999999s"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text := "version: 1\ncommands:\n  acceptance:\n    run: echo ok\n    timeout: " + tc.value + "\n"
+			root := t.TempDir()
+			writeFile(t, root, ConfigPath, text)
+			file := filepath.Join(root, ConfigPath)
+			_, parseErr := ParseConfig(text, file)
+			_, loadErr := LoadConfig(root)
+			for _, pair := range []struct {
+				label string
+				err   error
+			}{
+				{"ParseConfig", parseErr},
+				{"LoadConfig", loadErr},
+			} {
+				se, ok := sys.AsError(pair.err)
+				if !ok {
+					t.Fatalf("%s: got %v, want *sys.Error", pair.label, pair.err)
+				}
+				if se.Class != "environment" || se.Reason != "project_config_invalid" || se.Exit != 3 || se.Detail != file {
+					t.Errorf("%s: got %+v, want environment/project_config_invalid exit 3 detail %q", pair.label, se, file)
+				}
+				if len(se.Lines) != 1 || !strings.HasPrefix(se.Lines[0], "line 5: ") || !strings.Contains(se.Lines[0], "acceptance.timeout") || !strings.Contains(se.Lines[0], "none") {
+					t.Errorf("%s: got lines %q, want line 5 naming acceptance.timeout and accepted forms", pair.label, se.Lines)
+				}
+			}
+		})
 	}
 }
 

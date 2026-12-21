@@ -72,7 +72,7 @@ func TestConfigPathAndLoad(t *testing.T) {
 	if want := []project.Check{{Name: "unit", Run: "u"}}; !reflect.DeepEqual(cfg.Checks, want) {
 		t.Fatalf("Checks = %+v, want %+v", cfg.Checks, want)
 	}
-	if want := (&project.Acceptance{Run: "r", StepsDir: "features/steps"}); !reflect.DeepEqual(cfg.Acceptance, want) {
+	if want := (&project.Acceptance{Run: "r", StepsDir: "features/steps", Timeout: project.DefaultAcceptanceTimeout}); !reflect.DeepEqual(cfg.Acceptance, want) {
 		t.Fatalf("Acceptance = %+v, want %+v", cfg.Acceptance, want)
 	}
 	equal(t, "Acceptance.Run", cfg.Acceptance.Run, "r")
@@ -282,7 +282,7 @@ func TestTemplateAndRenderConfig(t *testing.T) {
 		Setup:      []string{"go mod download"},
 		Fix:        []string{"gofmt -w ."},
 		Checks:     []project.Check{{Name: "test", Run: "go test ./..."}},
-		Acceptance: &project.Acceptance{Run: "it's", StepsDir: "features/steps"},
+		Acceptance: &project.Acceptance{Run: "it's", StepsDir: "features/steps", Timeout: project.DefaultAcceptanceTimeout},
 		Protect:    []string{".golangci.yml"},
 		Models:     project.DefaultModels(),
 	}

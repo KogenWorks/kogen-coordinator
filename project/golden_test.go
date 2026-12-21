@@ -254,7 +254,7 @@ func TestRenderMatchesElixir(t *testing.T) {
 			cfg.Checks = append(cfg.Checks, Check{Name: ch[0], Run: ch[1]})
 		}
 		if a := c.Input.Acceptance; a != nil {
-			cfg.Acceptance = &Acceptance{a[0], a[1]}
+			cfg.Acceptance = &Acceptance{Run: a[0], StepsDir: a[1]}
 		}
 		got := RenderConfig(cfg)
 		if got != c.Text && !u.record(got, "render", i, "text") {

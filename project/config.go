@@ -9,13 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/KogenAI/kogen-loop/sys"
 )
@@ -65,9 +68,20 @@ type Check struct {
 	ParallelGroup string `json:",omitempty"`
 }
 
+// DefaultAcceptanceTimeout is the wall-time limit used when commands.acceptance is
+// configured and omits timeout.
+const DefaultAcceptanceTimeout = 30 * time.Minute
+
 // Acceptance is the acceptance command and the folder shaping writes step files to
 // (`commands.acceptance`). Either may be empty while it is not configured.
-type Acceptance struct{ Run, StepsDir string }
+// Timeout is the wall-time limit for running the acceptance command; zero with
+// TimeoutExplicit true means no limit (`timeout: none`), while an omitted timeout
+// defaults to DefaultAcceptanceTimeout with TimeoutExplicit false.
+type Acceptance struct {
+	Run, StepsDir   string
+	Timeout         time.Duration
+	TimeoutExplicit bool
+}
 
 // Config is a validated `.kogen/project.yaml` (SET-8). Its Models come from the models files
 // (ModelsPath, LocalModelsPath), never from `.kogen/project.yaml`.
@@ -371,8 +385,9 @@ type validator struct{ problems []problem }
 func (v *validator) add(line int, msg string) { v.problems = append(v.problems, problem{line, msg}) }
 
 var (
-	checkNameRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	notStringRe = regexp.MustCompile(`^(true|false|True|False|TRUE|FALSE|[-+]?[0-9][0-9._]*(e[-+]?[0-9]+)?)$`)
+	checkNameRe         = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	notStringRe         = regexp.MustCompile(`^(true|false|True|False|TRUE|FALSE|[-+]?[0-9][0-9._]*(e[-+]?[0-9]+)?)$`)
+	acceptanceTimeoutRe = regexp.MustCompile(`^([0-9]+)([smh])$`)
 )
 
 func validateConfig(node *yamlNode) (*Config, []problem) {
@@ -422,32 +437,81 @@ func (v *validator) commands(node *yamlNode, c *Config) {
 	}
 }
 
+func parseAcceptanceTimeout(raw string) (time.Duration, bool) {
+	if raw == "none" {
+		return 0, true
+	}
+	m := acceptanceTimeoutRe.FindStringSubmatch(raw)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	var unit time.Duration
+	switch m[2] {
+	case "s":
+		unit = time.Second
+	case "m":
+		unit = time.Minute
+	case "h":
+		unit = time.Hour
+	}
+	if n > math.MaxInt64/int64(unit) {
+		return 0, false
+	}
+	return time.Duration(n) * unit, true
+}
+
 func (v *validator) acceptance(node *yamlNode, c *Config) {
 	if node.kind != kindMap {
 		v.add(node.line, "commands.acceptance must be a mapping")
 		return
 	}
+	hasTimeout := false
 	for _, p := range node.pairs {
-		if p.key != "run" && p.key != "steps_dir" {
+		switch p.key {
+		case "run", "steps_dir":
+			n := p.node
+			if n.kind != kindScalar || (!n.null && !isString(n)) {
+				v.add(p.line, "commands.acceptance."+p.key+" must be a string or null")
+				continue
+			}
+			if n.null {
+				continue
+			}
+			if c.Acceptance == nil {
+				c.Acceptance = &Acceptance{}
+			}
+			if p.key == "run" {
+				c.Acceptance.Run = n.text
+			} else {
+				c.Acceptance.StepsDir = strings.TrimRight(n.text, "/")
+			}
+		case "timeout":
+			hasTimeout = true
+			n := p.node
+			if n.kind != kindScalar || n.null || !isString(n) {
+				v.add(p.line, "commands.acceptance.timeout must be none or a positive integer duration with unit s, m, or h")
+				continue
+			}
+			d, ok := parseAcceptanceTimeout(n.text)
+			if !ok {
+				v.add(p.line, "commands.acceptance.timeout must be none or a positive integer duration with unit s, m, or h")
+				continue
+			}
+			if c.Acceptance == nil {
+				c.Acceptance = &Acceptance{}
+			}
+			c.Acceptance.Timeout = d
+			c.Acceptance.TimeoutExplicit = true
+		default:
 			v.add(p.line, "unknown key "+p.key)
-			continue
 		}
-		n := p.node
-		if n.kind != kindScalar || (!n.null && !isString(n)) {
-			v.add(p.line, "commands.acceptance."+p.key+" must be a string or null")
-			continue
-		}
-		if n.null {
-			continue
-		}
-		if c.Acceptance == nil {
-			c.Acceptance = &Acceptance{}
-		}
-		if p.key == "run" {
-			c.Acceptance.Run = n.text
-		} else {
-			c.Acceptance.StepsDir = strings.TrimRight(n.text, "/")
-		}
+	}
+	if c.Acceptance != nil && !hasTimeout {
+		c.Acceptance.Timeout = DefaultAcceptanceTimeout
 	}
 }
 
