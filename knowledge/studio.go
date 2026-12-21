@@ -7,13 +7,63 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 )
+
+type handoff struct {
+	Item          any               `json:"item,omitempty"`
+	Sources       []handoffSource   `json:"sources,omitempty"`
+	Screens       []handoffScreen   `json:"screens,omitempty"`
+	Brand         []handoffBrandSet `json:"brand,omitempty"`
+	BrandIdentity *handoffIdentity  `json:"brand_identity,omitempty"`
+}
+
+type handoffFile struct {
+	OriginalFilename string         `json:"original_filename,omitempty"`
+	Path             string         `json:"path,omitempty"`
+	MediaType        string         `json:"media_type"`
+	SHA256           string         `json:"sha256"`
+	Read             map[string]any `json:"read"`
+}
+
+type handoffScreen struct {
+	StudyID       string      `json:"study_id"`
+	Key           string      `json:"key"`
+	StudyRevision int         `json:"study_revision"`
+	Direction     string      `json:"direction"`
+	Picture       handoffFile `json:"picture"`
+}
+
+type handoffSource struct {
+	ID               string         `json:"id,omitempty"`
+	Title            string         `json:"title,omitempty"`
+	Body             string         `json:"body,omitempty"`
+	OriginalFilename string         `json:"original_filename,omitempty"`
+	MediaType        string         `json:"media_type,omitempty"`
+	SHA256           string         `json:"sha256,omitempty"`
+	Read             map[string]any `json:"read,omitempty"`
+}
+
+type handoffBrandSet struct {
+	SetID string        `json:"set_id"`
+	Files []handoffFile `json:"files"`
+}
+
+type handoffIdentity struct {
+	Sections []handoffSection `json:"sections,omitempty"`
+}
+
+type handoffSection struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
 
 type Pin struct {
 	ID       string `json:"id"`
@@ -147,10 +197,13 @@ func (a Asset) bound(d decision) bool {
 	return false
 }
 
+func cleanLocalPath(p string) bool {
+	return filepath.IsLocal(p) && filepath.Clean(p) == p && p != "." && !strings.ContainsAny(p, "\\\r\n\x00")
+}
+
 func (r Request) asset(ctx context.Context, a Asset, approvals map[Pin]decision) ([]byte, string, error) {
 	d, accepted := approvals[a.Approval]
-	validPath := filepath.IsLocal(a.Path) && filepath.Clean(a.Path) == a.Path && a.Path != "." && !strings.ContainsAny(a.Path, "\\\r\n\x00")
-	if !accepted || (a.SetID == "") == (a.AssetID == "") || !validPath || len(a.SHA256) != 64 || a.Revision <= 0 {
+	if !accepted || (a.SetID == "") == (a.AssetID == "") || !cleanLocalPath(a.Path) || len(a.SHA256) != 64 || a.Revision <= 0 {
 		return nil, "", errors.New("asset requires a valid path and accepted decision binding")
 	}
 	if (a.Identity == nil && !a.bound(d)) || (a.Identity != nil && a.AssetID == "") {
@@ -260,4 +313,200 @@ func (r Request) asset(ctx context.Context, a Asset, approvals map[Pin]decision)
 		return nil, "", errors.New("Studio asset integrity mismatch")
 	}
 	return data, rights, nil
+}
+
+func (r Request) handoff(ctx context.Context) (handoff, error) {
+	var h handoff
+	args := map[string]any{
+		"action":     "handoff",
+		"product_id": r.Product,
+		"id":         r.QueueItem,
+	}
+	if err := r.read(ctx, "studio_queue", args, &h); err != nil {
+		return handoff{}, fmt.Errorf("queue item %q: %w", r.QueueItem, err)
+	}
+	return h, nil
+}
+
+func (r Request) readHandoffFile(ctx context.Context, defaultTool, label string, f handoffFile) ([]byte, error) {
+	if len(f.SHA256) != 64 || len(f.Read) == 0 {
+		return nil, fmt.Errorf("file %s: missing sha256 or read arguments", label)
+	}
+	tool := defaultTool
+	args := maps.Clone(f.Read)
+	if t, ok := args["tool"].(string); ok && t != "" {
+		tool = t
+		delete(args, "tool")
+	}
+	var data []byte
+	total := -1
+	for {
+		args["offset"] = len(data)
+		args["limit"] = 65536
+		var c struct {
+			SHA256 string `json:"sha256"`
+			Offset int    `json:"offset"`
+			Total  int    `json:"total_bytes"`
+			Bytes  string `json:"content_base64"`
+			Next   *int   `json:"next_offset"`
+		}
+		if err := r.read(ctx, tool, args, &c); err != nil {
+			return nil, fmt.Errorf("file %s: %w", label, err)
+		}
+		b, err := base64.StdEncoding.Strict().DecodeString(c.Bytes)
+		if total == -1 {
+			total = c.Total
+		}
+		if err != nil || (c.SHA256 != "" && c.SHA256 != f.SHA256) || c.Offset != len(data) || c.Total != total || len(b) == 0 || len(data)+len(b) > total {
+			return nil, fmt.Errorf("file %s: invalid Studio chunk", label)
+		}
+		data = append(data, b...)
+		if c.Next == nil {
+			break
+		}
+		if *c.Next != len(data) {
+			return nil, fmt.Errorf("file %s: Studio chunk gap", label)
+		}
+	}
+	if len(data) != total || digest(data) != f.SHA256 {
+		return nil, fmt.Errorf("file %s: SHA-256 mismatch", label)
+	}
+	return data, nil
+}
+
+func isTextMediaType(mt string) bool {
+	mt = strings.ToLower(strings.TrimSpace(strings.SplitN(mt, ";", 2)[0]))
+	return strings.HasPrefix(mt, "text/") || mt == "application/json" || mt == "application/xml"
+}
+
+func (r Request) renderQueueItem(ctx context.Context, body *strings.Builder, files map[string][]byte, digests map[string]string) error {
+	h, err := r.handoff(ctx)
+	if err != nil {
+		return err
+	}
+	seenPictures := map[string]string{}
+	addPicture := func(sourceLabel string, f handoffFile) (string, error) {
+		name := f.OriginalFilename
+		if !component(name) {
+			return "", fmt.Errorf("file %q: invalid original_filename", name)
+		}
+		if prev, dup := seenPictures[name]; dup {
+			return "", fmt.Errorf("duplicate picture filename %q shared by %s and %s", name, prev, sourceLabel)
+		}
+		seenPictures[name] = sourceLabel
+		data, err := r.readHandoffFile(ctx, "studio_asset", name, f)
+		if err != nil {
+			return "", err
+		}
+		key := filepath.Join("knowledge", "cited", name)
+		files[key] = data
+		digests[key] = f.SHA256
+		return path.Join("cited", name), nil
+	}
+
+	if len(h.Screens) > 0 {
+		body.WriteString("\n## Screens\n")
+		for _, sc := range h.Screens {
+			label := sc.Key
+			if label != "" && sc.StudyID != "" {
+				label = fmt.Sprintf("screen %s (%s)", sc.Key, sc.StudyID)
+			} else if label != "" {
+				label = fmt.Sprintf("screen %s", sc.Key)
+			} else {
+				label = fmt.Sprintf("screen %s", sc.StudyID)
+			}
+			heading := sc.Key
+			if heading == "" {
+				heading = sc.StudyID
+			} else if sc.StudyID != "" {
+				heading = fmt.Sprintf("%s (%s)", sc.Key, sc.StudyID)
+			}
+			if sc.StudyRevision > 0 {
+				heading = fmt.Sprintf("%s r%d", heading, sc.StudyRevision)
+			}
+			fmt.Fprintf(body, "\n### %s\n", heading)
+			if sc.Direction != "" {
+				fmt.Fprintf(body, "%s\n", sc.Direction)
+			}
+			if sc.Picture.OriginalFilename != "" || sc.Picture.SHA256 != "" || len(sc.Picture.Read) > 0 {
+				rel, err := addPicture(label, sc.Picture)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(body, "Picture: %s — open this file to inspect it.\n", rel)
+			}
+		}
+	}
+
+	if len(h.Sources) > 0 {
+		body.WriteString("\n## Cited sources\n")
+		for i, src := range h.Sources {
+			if src.OriginalFilename != "" || src.SHA256 != "" || len(src.Read) > 0 {
+				srcLabel := fmt.Sprintf("source %s", src.OriginalFilename)
+				if src.ID != "" {
+					srcLabel = fmt.Sprintf("source %s (%s)", src.ID, src.OriginalFilename)
+				}
+				rel, err := addPicture(srcLabel, handoffFile{
+					OriginalFilename: src.OriginalFilename,
+					MediaType:        src.MediaType,
+					SHA256:           src.SHA256,
+					Read:             src.Read,
+				})
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(body, "\n### %s\nImage: %s — open this file to inspect it.\n", src.OriginalFilename, rel)
+				continue
+			}
+			heading := src.Title
+			if heading != "" && src.ID != "" {
+				heading = fmt.Sprintf("%s (%s)", src.Title, src.ID)
+			} else if heading == "" && src.ID != "" {
+				heading = src.ID
+			} else if heading == "" {
+				heading = fmt.Sprintf("Document %d", i+1)
+			}
+			fmt.Fprintf(body, "\n### %s\n%s\n", heading, src.Body)
+		}
+	}
+
+	if h.BrandIdentity != nil && len(h.BrandIdentity.Sections) > 0 {
+		body.WriteString("\n## Brand identity\n")
+		for _, sec := range h.BrandIdentity.Sections {
+			fmt.Fprintf(body, "\n### %s\n%s\n", sec.Title, sec.Body)
+		}
+	}
+
+	if len(h.Brand) > 0 {
+		body.WriteString("\n## Brand files\n")
+		seenBrand := map[string]struct{}{}
+		for _, set := range h.Brand {
+			if !component(set.SetID) {
+				return fmt.Errorf("brand set %q: invalid set_id", set.SetID)
+			}
+			for _, bf := range set.Files {
+				if !cleanLocalPath(bf.Path) {
+					return fmt.Errorf("file %q: invalid brand file path", bf.Path)
+				}
+				rel := path.Join("brand", set.SetID, bf.Path)
+				if _, dup := seenBrand[rel]; dup {
+					return fmt.Errorf("duplicate brand file path %q", rel)
+				}
+				seenBrand[rel] = struct{}{}
+				data, err := r.readHandoffFile(ctx, "studio_brand", rel, bf)
+				if err != nil {
+					return err
+				}
+				key := filepath.Join("knowledge", "brand", set.SetID, filepath.FromSlash(bf.Path))
+				files[key] = data
+				digests[key] = bf.SHA256
+				if isTextMediaType(bf.MediaType) {
+					fmt.Fprintf(body, "\n### %s\n%s\n", rel, string(data))
+				} else {
+					fmt.Fprintf(body, "\n- %s (%s): open this file to inspect it.\n", rel, bf.MediaType)
+				}
+			}
+		}
+	}
+	return nil
 }

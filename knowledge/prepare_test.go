@@ -398,3 +398,367 @@ func TestRejectLinkedSnapshotParent(t *testing.T) {
 		t.Fatal("accepted linked snapshot parent")
 	}
 }
+
+func fakeQueueServer(t *testing.T, fault string, changed *bool) Request {
+	t.Helper()
+	root := setup(t)
+	homeBytes := []byte("home screen png bytes")
+	homeChanged := []byte("changed home png bytes")
+	refBytes := []byte("cited ref png bytes")
+	markBytes := []byte("brand mark png bytes")
+	svgBytes := []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"/>")
+	identityBytes := []byte("Use plain wording and clear hierarchy.")
+
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var call struct {
+			ID     int
+			Method string
+			Params struct {
+				Name      string
+				Arguments object
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&call) != nil || r.URL.Path != "/mcp" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+token || call.ID != 1 || call.Method != "tools/call" {
+			t.Error("invalid queue call")
+			w.WriteHeader(400)
+			return
+		}
+		args := call.Params.Arguments
+		if args["workspace_id"] != "ws" {
+			t.Errorf("got workspace_id=%v, want ws", args["workspace_id"])
+		}
+		op := call.Params.Name + " " + fmt.Sprint(args["action"])
+		result := object{}
+		switch op {
+		case "studio_products show":
+			result["product"] = object{"id": args["product_id"]}
+		case "studio_queue handoff":
+			if args["product_id"] != "alpha" || args["id"] != "item-7" {
+				t.Errorf("got handoff args=%v, want product_id=alpha id=item-7", args)
+			}
+			if fault == "refuse-handoff" {
+				_ = json.NewEncoder(w).Encode(object{
+					"jsonrpc": "2.0",
+					"id":      1,
+					"result":  object{"isError": true, "structuredContent": object{"error": "handoff refused"}},
+				})
+				return
+			}
+			curHome := homeBytes
+			if changed != nil && *changed {
+				curHome = homeChanged
+			}
+			screens := []object{
+				{
+					"study_id":       "study-home",
+					"key":            "home",
+					"study_revision": 2,
+					"direction":      "Keep navigation minimal and clear",
+					"picture": object{
+						"original_filename": "home.png",
+						"media_type":        "image/png",
+						"sha256":            digest(curHome),
+						"read":              object{"action": "read", "product_id": "alpha", "id": "pic-home", "revision": 1},
+					},
+				},
+			}
+			sources := []object{
+				{"id": "doc-1", "title": "Nav guide", "body": "Open the dashboard from the top bar."},
+				{
+					"original_filename": "ref.png",
+					"media_type":        "image/png",
+					"sha256":            digest(refBytes),
+					"read":              object{"action": "read", "product_id": "alpha", "id": "pic-ref", "revision": 1},
+				},
+			}
+			brandSetID := "kit"
+			brandPath := "mark.png"
+			switch fault {
+			case "dup-screens":
+				screens = append(screens, object{
+					"study_id":       "study-detail",
+					"key":            "detail",
+					"study_revision": 1,
+					"direction":      "Show full details",
+					"picture": object{
+						"original_filename": "home.png",
+						"media_type":        "image/png",
+						"sha256":            digest(curHome),
+						"read":              object{"action": "read", "product_id": "alpha", "id": "pic-detail", "revision": 1},
+					},
+				})
+			case "dup-screen-source":
+				sources[1]["original_filename"] = "home.png"
+			case "missing-source-filename":
+				sources[1]["original_filename"] = ""
+			case "bad-picture-name":
+				screens[0]["picture"].(object)["original_filename"] = "../home.png"
+			case "bad-set-id":
+				brandSetID = "../kit"
+			case "bad-brand-path":
+				brandPath = "../mark.png"
+			}
+			result = object{
+				"item":    object{"id": "item-7"},
+				"sources": sources,
+				"screens": screens,
+				"brand": []object{
+					{
+						"set_id": brandSetID,
+						"files": []object{
+							{
+								"path":       brandPath,
+								"media_type": "image/png",
+								"sha256":     digest(markBytes),
+								"read":       object{"action": "revision-read", "set_id": "kit", "path": "mark.png", "revision": 1},
+							},
+							{
+								"path":       "logo.svg",
+								"media_type": "image/svg+xml",
+								"sha256":     digest(svgBytes),
+								"read":       object{"action": "revision-read", "set_id": "kit", "path": "logo.svg", "revision": 1},
+							},
+							{
+								"path":       "identity.md",
+								"media_type": "text/markdown",
+								"sha256":     digest(identityBytes),
+								"read":       object{"action": "revision-read", "set_id": "kit", "path": "identity.md", "revision": 1},
+							},
+						},
+					},
+				},
+				"brand_identity": object{
+					"sections": []object{{"title": "Tone", "body": "Direct and plain language."}},
+				},
+			}
+		case "studio_asset read":
+			curHome := homeBytes
+			if changed != nil && *changed {
+				curHome = homeChanged
+			}
+			data := curHome
+			expected := digest(curHome)
+			if args["id"] == "pic-ref" {
+				data = refBytes
+				expected = digest(refBytes)
+			}
+			if fault == "unreadable-file" && args["id"] == "pic-home" {
+				_ = json.NewEncoder(w).Encode(object{
+					"jsonrpc": "2.0",
+					"id":      1,
+					"result":  object{"isError": true, "structuredContent": object{"error": "missing file"}},
+				})
+				return
+			}
+			if fault == "bad-sha256" && args["id"] == "pic-home" {
+				data = []byte("corrupted bytes")
+			}
+			off := int(args["offset"].(float64))
+			end := len(data)
+			var next any
+			if off == 0 && len(data) > 6 {
+				end = 6
+				next = 6
+			}
+			if fault == "chunk-gap" && args["id"] == "pic-home" {
+				next = 2
+			}
+			result = object{
+				"sha256":         expected,
+				"offset":         off,
+				"next_offset":    next,
+				"total_bytes":    len(data),
+				"content_base64": base64.StdEncoding.EncodeToString(data[off:end]),
+			}
+		case "studio_brand revision-read":
+			data := identityBytes
+			switch args["path"] {
+			case "mark.png":
+				data = markBytes
+			case "logo.svg":
+				data = svgBytes
+			}
+			off := int(args["offset"].(float64))
+			end := len(data)
+			var next any
+			if off == 0 && len(data) > 6 {
+				end = 6
+				next = 6
+			}
+			result = object{
+				"sha256":         digest(data),
+				"offset":         off,
+				"next_offset":    next,
+				"total_bytes":    len(data),
+				"content_base64": base64.StdEncoding.EncodeToString(data[off:end]),
+			}
+		default:
+			t.Errorf("unexpected op: %s", op)
+			w.WriteHeader(400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(object{"jsonrpc": "2.0", "id": 1, "result": object{"structuredContent": object{"result": result}}})
+	}))
+	t.Cleanup(s.Close)
+	return Request{
+		Root:      root,
+		RunID:     "q1",
+		Task:      "refresh home screen",
+		Workspace: "ws",
+		Product:   "alpha",
+		Server:    s.URL,
+		Token:     token,
+		QueueItem: "item-7",
+	}
+}
+
+func TestQueueItemSnapshotAndResume(t *testing.T) {
+	changed := false
+	r := fakeQueueServer(t, "", &changed)
+	snap, err := Prepare(t.Context(), r)
+	if err != nil || len(snap.Digest) != 64 {
+		t.Fatalf("got snap=%v err=%v, want 64-char digest and nil err", snap, err)
+	}
+	local := filepath.Join(r.Root, ".kogen", "local")
+	for rel, want := range map[string]string{
+		"knowledge/cited/home.png":        "home screen png bytes",
+		"knowledge/cited/ref.png":         "cited ref png bytes",
+		"knowledge/brand/kit/mark.png":    "brand mark png bytes",
+		"knowledge/brand/kit/logo.svg":    "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+		"knowledge/brand/kit/identity.md": "Use plain wording and clear hierarchy.",
+	} {
+		got := file(t, filepath.Join(local, rel))
+		if got != want {
+			t.Fatalf("%s: got %q, want %q", rel, got, want)
+		}
+	}
+	var bodies []string
+	for _, name := range []string{"shape.md", "build.md", "review.md"} {
+		body := file(t, filepath.Join(local, "knowledge", name))
+		bodies = append(bodies, body)
+		for _, want := range []string{
+			"study-home",
+			"Keep navigation minimal and clear",
+			"cited/home.png",
+			"cited/ref.png",
+			"Open the dashboard from the top bar.",
+			"Tone",
+			"Direct and plain language.",
+			"Use plain wording and clear hierarchy.",
+			"brand/kit/mark.png",
+			"brand/kit/logo.svg",
+			"open",
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s missing %q:\n%s", name, want, body)
+			}
+		}
+		if strings.Contains(body, "<svg ") {
+			t.Fatalf("%s unexpectedly inlined image/svg+xml brand file:\n%s", name, body)
+		}
+	}
+	if bodies[0] != bodies[1] || bodies[1] != bodies[2] {
+		t.Fatal("phase markdown bodies differ")
+	}
+	manifest := file(t, filepath.Join(local, "knowledge/manifest.json"))
+	if !strings.Contains(manifest, `"queue_item":"item-7"`) {
+		t.Fatalf("manifest missing queue_item: %s", manifest)
+	}
+	var m record
+	if err := json.Unmarshal([]byte(manifest), &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		"knowledge/cited/home.png",
+		"knowledge/cited/ref.png",
+		"knowledge/brand/kit/mark.png",
+		"knowledge/brand/kit/logo.svg",
+		"knowledge/brand/kit/identity.md",
+	} {
+		if len(m.Files[key]) != 64 {
+			t.Fatalf("manifest missing digest for %s: %v", key, m.Files)
+		}
+	}
+
+	r.Resume = true
+	r.ExpectedDigest = snap.Digest
+	if got, err := Prepare(t.Context(), r); err != nil || got != snap {
+		t.Fatalf("resume unchanged: got (%v, %v), want (%v, nil)", got, err, snap)
+	}
+
+	changed = true
+	if _, err := Prepare(t.Context(), r); err == nil {
+		t.Fatal("resume succeeded after stand-in picture bytes changed")
+	}
+	changed = false
+
+	cited := filepath.Join(local, "knowledge/cited/home.png")
+	if err := os.Chmod(cited, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cited, []byte("tampered"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Prepare(t.Context(), r); err == nil || !strings.Contains(err.Error(), "home.png") {
+		t.Fatalf("resume tampered file: got err=%v, want error naming home.png", err)
+	}
+}
+
+func TestQueueItemRefusals(t *testing.T) {
+	cases := []struct {
+		name  string
+		fault string
+		mut   func(*Request)
+		wants []string
+	}{
+		{name: "missing workspace", mut: func(r *Request) { r.Workspace = "" }},
+		{name: "missing product", mut: func(r *Request) { r.Product = "" }},
+		{name: "missing server", mut: func(r *Request) { r.Server = "" }},
+		{name: "missing token", mut: func(r *Request) { r.Token = "" }},
+		{name: "missing all studio fields", mut: func(r *Request) { r.Workspace, r.Product, r.Server, r.Token = "", "", "", "" }},
+		{name: "handoff refused", fault: "refuse-handoff", wants: []string{"item-7"}},
+		{name: "unreadable file", fault: "unreadable-file", wants: []string{"home.png"}},
+		{name: "chunk gap", fault: "chunk-gap", wants: []string{"home.png"}},
+		{name: "sha256 mismatch", fault: "bad-sha256", wants: []string{"home.png"}},
+		{name: "duplicate screen pictures", fault: "dup-screens", wants: []string{"home", "detail", "home.png"}},
+		{name: "duplicate screen and source", fault: "dup-screen-source", wants: []string{"home", "source", "home.png"}},
+		{name: "missing source filename", fault: "missing-source-filename", wants: []string{"original_filename"}},
+		{name: "bad picture filename", fault: "bad-picture-name", wants: []string{"home.png"}},
+		{name: "bad set id", fault: "bad-set-id", wants: []string{"../kit"}},
+		{name: "bad brand path", fault: "bad-brand-path", wants: []string{"../mark.png"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := fakeQueueServer(t, tc.fault, nil)
+			if tc.mut != nil {
+				tc.mut(&r)
+			}
+			_, err := Prepare(t.Context(), r)
+			if err == nil {
+				t.Fatalf("got nil error, want refusal for %s", tc.name)
+			}
+			for _, want := range tc.wants {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("got error %q, want substring %q", err.Error(), want)
+				}
+			}
+			local := filepath.Join(r.Root, ".kogen", "local")
+			for _, p := range []string{filepath.Join(local, "knowledge"), filepath.Join(local, "knowledge-snapshots", r.RunID)} {
+				if _, e := os.Lstat(p); !os.IsNotExist(e) {
+					t.Fatalf("published %s after refusal", p)
+				}
+			}
+		})
+	}
+}
+
+func TestPinOnlyManifestOmitsQueueItem(t *testing.T) {
+	r := fake(t, "brand")
+	if _, err := Prepare(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	manifest := file(t, filepath.Join(r.Root, ".kogen", "local", "knowledge", "manifest.json"))
+	if strings.Contains(manifest, "queue_item") {
+		t.Fatalf("pin-only manifest unexpectedly contained queue_item: %s", manifest)
+	}
+}

@@ -17,11 +17,11 @@ import (
 )
 
 type Request struct {
-	Root, RunID, Task, Workspace, Product, Server, Canon, ExpectedDigest string
-	Token                                                                string `json:"-"`
-	Decisions                                                            []Pin
-	Assets                                                               []Asset
-	Resume                                                               bool
+	Root, RunID, Task, Workspace, Product, Server, Canon, ExpectedDigest, QueueItem string
+	Token                                                                           string `json:"-"`
+	Decisions                                                                       []Pin
+	Assets                                                                          []Asset
+	Resume                                                                          bool
 }
 
 type Snapshot struct {
@@ -34,6 +34,7 @@ type record struct {
 	Workspace string            `json:"workspace,omitempty"`
 	Product   string            `json:"product,omitempty"`
 	Endpoint  string            `json:"endpoint_sha256,omitempty"`
+	QueueItem string            `json:"queue_item,omitempty"`
 	Task      string            `json:"task_sha256"`
 	Decisions []Pin             `json:"decisions,omitempty"`
 	Assets    []Asset           `json:"assets,omitempty"`
@@ -74,7 +75,7 @@ func (r Request) checkLocal(ctx context.Context) (string, error) {
 }
 
 func (r Request) render(ctx context.Context) (record, map[string][]byte, error) {
-	m := record{Version: 1, RunID: r.RunID, Workspace: r.Workspace, Product: r.Product, Task: digest([]byte(r.Task)), Decisions: r.Decisions, Assets: r.Assets, Files: map[string]string{}}
+	m := record{Version: 1, RunID: r.RunID, Workspace: r.Workspace, Product: r.Product, QueueItem: r.QueueItem, Task: digest([]byte(r.Task)), Decisions: r.Decisions, Assets: r.Assets, Files: map[string]string{}}
 	if r.Product != "" {
 		m.Endpoint = digest([]byte(r.Server))
 	}
@@ -101,6 +102,11 @@ func (r Request) render(ctx context.Context) (record, map[string][]byte, error) 
 		fmt.Fprintf(&body, "\nApproved asset under %s r%d: %s\n", a.Approval.ID, a.Approval.Revision, filepath.Join(".kogen", "local", "knowledge-snapshots", r.RunID, path))
 		if rights != "" {
 			fmt.Fprintf(&body, "Rights and scope: %s\n", rights)
+		}
+	}
+	if r.QueueItem != "" {
+		if err := r.renderQueueItem(ctx, &body, files, m.Files); err != nil {
+			return m, nil, err
 		}
 	}
 	m.Sources = digest([]byte(body.String()))
@@ -214,7 +220,7 @@ func Prepare(ctx context.Context, r Request) (Snapshot, error) {
 		return Snapshot{}, errors.New("resume requires the original knowledge digest")
 	}
 	if r.Product == "" && r.Workspace == "" {
-		if len(r.Decisions) > 0 || len(r.Assets) > 0 || r.Server != "" || r.Token != "" {
+		if r.QueueItem != "" || len(r.Decisions) > 0 || len(r.Assets) > 0 || r.Server != "" || r.Token != "" {
 			return Snapshot{}, errors.New("Studio workspace and product required")
 		}
 		if r.Canon == "" && !r.Resume && r.ExpectedDigest == "" {
