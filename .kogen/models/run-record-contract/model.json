@@ -1,0 +1,13 @@
+{
+  "None": false,
+  "Path": ".kogen/models/run-record-contract/model.qnt",
+  "Invariants": [
+    "SeqMatchesLines",
+    "SingleRunEnd",
+    "ClosedStopsAppends",
+    "UsageAccounting"
+  ],
+  "Seed": "1",
+  "Samples": "100",
+  "Steps": "30"
+}
