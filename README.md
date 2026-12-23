@@ -2,7 +2,7 @@
 
 Kogen's coordinator: the outer workflow's authority over a target repository.
 
-It is a component of [Kogen](https://github.com/KogenAI/kogen), which pins an exact version of it and assembles the `kogen` program.
+It is a component of [Kogen](https://github.com/KogenWorks/kogen), which pins an exact version of it and assembles the `kogen` program.
 
 ## Packages
 
@@ -179,7 +179,7 @@ configuration key changes them.
 Install Go 1.27.2 or newer, as required by `go.mod`. Clone the public repository and enter it:
 
 ```sh
-git clone https://github.com/KogenAI/kogen-coordinator.git
+git clone https://github.com/KogenWorks/kogen-coordinator.git
 cd kogen-coordinator
 ```
 
