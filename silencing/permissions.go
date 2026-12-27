@@ -15,6 +15,8 @@ type Permission struct {
 	Reason string
 }
 
+const commentsRule = "added comments"
+
 // Mistake is a line that starts like a permission and has not its form.
 type Mistake struct {
 	Line int
@@ -22,9 +24,10 @@ type Mistake struct {
 }
 
 var (
-	permissionStart = regexp.MustCompile(`^This change (silences|edits the lint configuration)( |$)`)
+	permissionStart = regexp.MustCompile(`^This change (silences|edits the lint configuration|adds comments)( |$)`)
 	silencesLine    = regexp.MustCompile(`^This change silences (\S+) in (\S+): (.*)\.$`)
 	editsLine       = regexp.MustCompile(`^This change edits the lint configuration (\S+): (.*)\.$`)
+	commentsLine    = regexp.MustCompile(`^This change adds comments in (\S+): (.*)\.$`)
 )
 
 // exactFile reports a PATH that is one exact file inside the repository.
@@ -72,6 +75,11 @@ func Permissions(text string) ([]Permission, []Mistake) {
 			rule := ruleOf(m[1], false)
 			if rule != "*" && m[1] != "*" && exactFile(m[2]) && strings.TrimSpace(m[3]) != "" {
 				perms = append(perms, Permission{Line: n, Rule: rule, Path: m[2], Reason: strings.TrimSpace(m[3])})
+				continue
+			}
+		} else if m := commentsLine.FindStringSubmatch(trimmed); m != nil {
+			if exactFile(m[1]) && strings.TrimSpace(m[2]) != "" {
+				perms = append(perms, Permission{Line: n, Rule: commentsRule, Path: m[1], Reason: strings.TrimSpace(m[2])})
 				continue
 			}
 		} else if m := editsLine.FindStringSubmatch(trimmed); m != nil {

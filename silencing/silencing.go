@@ -78,7 +78,21 @@ func Find(file, text string) []Marker {
 		return nil
 	}
 	l := newLexer(text)
-	ext := strings.ToLower(path.Ext(file))
+	lex(l, lang, strings.ToLower(path.Ext(file)))
+	var out []Marker
+	for _, a := range l.attrs {
+		for _, r := range rustRules(a.content) {
+			out = append(out, Marker{Line: a.line, Tool: "rustc", Rule: r, WholeFile: a.inner && a.depth == 0, Text: a.text})
+		}
+	}
+	for _, c := range l.comments {
+		out = append(out, commentMarkers(lang, c, l.first)...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Line < out[j].Line })
+	return out
+}
+
+func lex(l *lexer, lang, ext string) {
 	switch lang {
 	case "go":
 		scanGo(l)
@@ -95,17 +109,6 @@ func Find(file, text string) []Marker {
 	case "shell":
 		scanSh(l, false)
 	}
-	var out []Marker
-	for _, a := range l.attrs {
-		for _, r := range rustRules(a.content) {
-			out = append(out, Marker{Line: a.line, Tool: "rustc", Rule: r, WholeFile: a.inner && a.depth == 0, Text: a.text})
-		}
-	}
-	for _, c := range l.comments {
-		out = append(out, commentMarkers(lang, c, l.first)...)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Line < out[j].Line })
-	return out
 }
 
 var plain = regexp.MustCompile(`^[@A-Za-z0-9_.:/-]+$`)

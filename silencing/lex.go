@@ -28,6 +28,7 @@ type lexer struct {
 	s           string
 	i, line, ls int
 	comments    []comment
+	docs        []comment
 	attrs       []attr
 	first       int // the line of the first code token, 0 while there is none
 	depth       int // Rust brace depth
@@ -415,6 +416,7 @@ func scanEx(l *lexer, stop bool) {
 			l.exBody(delim, delim, true)
 		case c == '~' && l.i+2 < len(l.s) && (l.s[l.i+1] >= 'a' && l.s[l.i+1] <= 'z' || l.s[l.i+1] >= 'A' && l.s[l.i+1] <= 'Z'):
 			l.exSigil()
+		case c == '@' && !(isIdentStart(prev) || isDigit(prev)) && l.exDoc():
 		case c == '?' && !(isIdentStart(prev) || isDigit(prev)) && l.i+1 < len(l.s):
 			l.adv()
 			if l.s[l.i] == '\\' {
@@ -482,6 +484,45 @@ func (l *lexer) exSigil() {
 	}
 	l.adv()
 	l.exBody("", end, lower)
+}
+
+func (l *lexer) exDoc() bool {
+	save, line, ls := l.i, l.line, l.ls
+	col := l.i - l.ls
+	own := strings.TrimSpace(l.s[l.ls:l.i]) == ""
+	l.adv()
+	w := l.word()
+	if w != "doc" && w != "typedoc" {
+		l.i, l.line, l.ls = save, line, ls
+		return false
+	}
+	l.skip(len(w))
+	for !l.eof() && isSpace(l.s[l.i]) {
+		l.adv()
+	}
+	if l.eof() {
+		l.i, l.line, l.ls = save, line, ls
+		return false
+	}
+	bodyStart := l.i
+	switch {
+	case l.s[l.i] == '"' || l.s[l.i] == '\'':
+		delim := string(l.s[l.i])
+		if l.has(strings.Repeat(delim, 3)) {
+			delim = strings.Repeat(delim, 3)
+		}
+		l.skip(len(delim))
+		l.exBody(delim, delim, true)
+	case l.s[l.i] == '~' && l.i+2 < len(l.s) && (l.s[l.i+1] == 's' || l.s[l.i+1] == 'S'):
+		l.exSigil()
+	default:
+		l.i, l.line, l.ls = save, line, ls
+		return false
+	}
+	raw := strings.TrimRight(l.s[save:l.i], " \t\r")
+	body := strings.TrimRight(l.s[bodyStart:l.i], " \t\r")
+	l.docs = append(l.docs, comment{line: line, col: col, own: own, kind: 'd', body: body, raw: raw})
+	return true
 }
 
 // ---- Swift ----
