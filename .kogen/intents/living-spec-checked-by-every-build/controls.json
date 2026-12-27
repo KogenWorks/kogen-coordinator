@@ -1,0 +1,33 @@
+{
+  "deferred": "The 20 files added under spec/ by lab/living-spec (tree aca3a7e9ef01c56149c8d249050ec69fc4a3518f) total 98,552 bytes, exceeding the 8-file and 65,536-byte limit for a correct implementation, and wiring the spec check requires protected replacement of .kogen/project.yaml.",
+  "unproven": [
+    {
+      "scenario": "Executable spec script passes offline",
+      "needs": ".kogen/project.yaml"
+    },
+    {
+      "scenario": "Routing model and traces are present",
+      "needs": ".kogen/project.yaml"
+    },
+    {
+      "scenario": "All 63 feature scenarios and outlines are present",
+      "needs": ".kogen/project.yaml"
+    },
+    {
+      "scenario": "Four prose files and README are present",
+      "needs": ".kogen/project.yaml"
+    },
+    {
+      "scenario": "Project configuration registers the spec check",
+      "needs": ".kogen/project.yaml"
+    },
+    {
+      "scenario": "Spec runner rejects invalid specification inputs",
+      "needs": ".kogen/project.yaml"
+    },
+    {
+      "scenario": "Spec runner writes only under its temporary folder when HOME is empty",
+      "needs": ".kogen/project.yaml"
+    }
+  ]
+}
