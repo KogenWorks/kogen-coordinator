@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -14,6 +15,38 @@ import (
 // CommitMessage is the Build's commit message: the Intent title, an empty line, and the
 // Kogen-Intent trailer as the only trailer (GIT-5).
 func CommitMessage(title, slug string) string { return title + "\n\nKogen-Intent: " + slug + "\n" }
+
+var closesLine = regexp.MustCompile(`^Closes: ([A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[1-9][0-9]*)$`)
+
+func intentPath(slug string) string { return ".kogen/intents/" + slug + "/intent.md" }
+
+func closedIssue(intent string) string {
+	lines := strings.Split(intent, "\n")
+	for i, line := range lines {
+		if line != "## Request" {
+			continue
+		}
+		for _, next := range lines[i+1:] {
+			if strings.TrimSpace(next) == "" {
+				continue
+			}
+			if m := closesLine.FindStringSubmatch(next); m != nil {
+				return m[1]
+			}
+			return ""
+		}
+		return ""
+	}
+	return ""
+}
+
+func messageClosing(title, slug, intent string) string {
+	issue := closedIssue(intent)
+	if issue == "" {
+		return CommitMessage(title, slug)
+	}
+	return title + "\n\nCloses " + issue + "\n\nKogen-Intent: " + slug + "\n"
+}
 
 // CommitSpec describes the one commit of a Build.
 type CommitSpec struct {
@@ -51,7 +84,7 @@ func (r *Repo) Commit(s *sys.Session, spec CommitSpec) (string, error) {
 	if err := errors.Join(checkRev(spec.Tree), checkRev(spec.Start)); err != nil {
 		return "", err
 	}
-	if err := writeMessageFile(spec.MessageFile, CommitMessage(spec.Title, spec.Slug)); err != nil {
+	if err := writeMessageFile(spec.MessageFile, func() string { return r.messageFromTree(spec) }); err != nil {
 		return "", err
 	}
 	defer os.Remove(spec.MessageFile)
@@ -86,7 +119,7 @@ func (r *Repo) Commit(s *sys.Session, spec CommitSpec) (string, error) {
 // symbolic link or other non-regular file is refused untouched, and the new file is created
 // exclusively (which never follows a link) with mode 0600 whatever the umask. A file it
 // could not complete is removed.
-func writeMessageFile(path, message string) error {
+func writeMessageFile(path string, message func() string) error {
 	if info, err := os.Lstat(path); err == nil {
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
@@ -106,7 +139,7 @@ func writeMessageFile(path, message string) error {
 	}
 	err = f.Chmod(0o600)
 	if err == nil {
-		_, err = f.WriteString(message)
+		_, err = f.WriteString(message())
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -259,12 +292,22 @@ func (r *Repo) undoIfLanded(start, action string) {
 	}
 }
 
+func (r *Repo) messageFromTree(spec CommitSpec) string {
+	intent, _ := r.Show(spec.Tree, intentPath(spec.Slug))
+	return messageClosing(spec.Title, spec.Slug, intent)
+}
+
+func (r *Repo) messageFromFolder(title, slug string) string {
+	intent, _ := os.ReadFile(filepath.Join(r.Dir, intentPath(slug)))
+	return messageClosing(title, slug, string(intent))
+}
+
 // CheckCommitMsg runs the user's commit-msg hook (if any) on the message the Build would
 // commit, before any model time is spent (AUT-5). A rejecting hook is
 // environment/commit_rejected (exit 3) with the last 20 lines of its output.
 func (r *Repo) CheckCommitMsg(s *sys.Session, title, slug string) error {
 	msg := sys.TmpPath("kogen-commit-msg")
-	if err := os.WriteFile(msg, []byte(CommitMessage(title, slug)), 0o600); err != nil {
+	if err := os.WriteFile(msg, []byte(r.messageFromFolder(title, slug)), 0o600); err != nil {
 		return err
 	}
 	defer os.Remove(msg)
