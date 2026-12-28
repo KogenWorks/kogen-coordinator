@@ -80,7 +80,7 @@ func TestLoadConfigRuntimeRouteSelection(t *testing.T) {
 			logins: []string{"claude-code"},
 			wantRoles: map[string]Role{
 				"shape":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "high"},
-				"build":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "medium"},
+				"build":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "low"},
 				"review": {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "high"},
 			},
 			wantProg: "kogen: no lineup file; using claude-code (only saved login)\n",
@@ -117,7 +117,7 @@ func TestLoadConfigRuntimeRouteSelection(t *testing.T) {
 			initRoute: "claude-code",
 			wantRoles: map[string]Role{
 				"shape":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "high"},
-				"build":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "medium"},
+				"build":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "low"},
 				"review": {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "high"},
 			},
 			wantProg: "kogen: no lineup file; using claude-code (KOGEN_INIT_ROUTE)\n",
@@ -138,7 +138,7 @@ func TestLoadConfigRuntimeRouteSelection(t *testing.T) {
 			withAgy: true,
 			wantRoles: map[string]Role{
 				"shape":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "high"},
-				"build":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "medium"},
+				"build":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "low"},
 				"review": {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "high"},
 			},
 			wantProg: "kogen: no lineup file; using claude-code (only saved login)\n",
@@ -370,7 +370,7 @@ func TestInitRouteModels(t *testing.T) {
 			route: initRoute{name: ExecutorClaudeCode, executor: ExecutorClaudeCode, model: "claude-sonnet-5-5"},
 			want: map[string]Role{
 				"shape":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "high"},
-				"build":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "medium"},
+				"build":  {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "low"},
 				"review": {Executor: ExecutorClaudeCode, Model: "claude-sonnet-5-5", Effort: "high"},
 			},
 		},

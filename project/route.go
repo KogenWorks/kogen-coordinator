@@ -27,9 +27,13 @@ func (r initRoute) models() map[string]Role {
 		return DefaultModels()
 	}
 	if r.executor != "" {
+		buildEffort := "medium"
+		if r.executor == ExecutorClaudeCode {
+			buildEffort = "low"
+		}
 		return map[string]Role{
 			"shape":  {Executor: r.executor, Model: r.model, Effort: "high"},
-			"build":  {Executor: r.executor, Model: r.model, Effort: "medium"},
+			"build":  {Executor: r.executor, Model: r.model, Effort: buildEffort},
 			"review": {Executor: r.executor, Model: r.model, Effort: "high"},
 		}
 	}
