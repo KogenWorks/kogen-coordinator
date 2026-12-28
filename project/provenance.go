@@ -412,7 +412,7 @@ func ResolveApproval(root, slug string, approval *Approval) (*SourceRef, error) 
 	if err != nil {
 		return nil, err
 	}
-	if approval.SHA256 == Hash(root, baseline) {
+	if approval.SHA256 == Hash(root, baseline) && (approval.Base == "" || approval.Base == projectGit(root).Head()) {
 		if err := ValidateSource(ref); err != nil {
 			return nil, err
 		}

@@ -293,6 +293,26 @@ func TestResolveApproval(t *testing.T) {
 	stale.SourceProvenance = map[string]any{"path": "/elsewhere/current.json", "sha256": f.ref.SHA256}
 	_, err := project.ResolveApproval(f.Dir, fixtureSlug, &stale)
 	wantSysError(t, err, "candidate", "source_provenance_changed", 1)
+
+	movedBase := *approval
+	movedBase.Base = f.Repo.Head()
+	f.write(t, "moved.txt", "new commit\n")
+	f.git(t, "add", "moved.txt")
+	f.git(t, "commit", "-m", "main moved")
+	cfg := must(project.LoadConfig(f.Dir))
+	origin := must(project.CaptureOrigin(f.Dir, cfg))
+	if err := project.CaptureSource(f.Dir, fixtureSlug, cfg, project.ShapeSource{Request: "Make the fixture.\n", Origin: origin}); err != nil {
+		t.Fatal(err)
+	}
+	got = must(project.ResolveApproval(f.Dir, fixtureSlug, &movedBase))
+	if want := f.ref.Archived(); !got.Equal(want) {
+		t.Fatalf("ResolveApproval after main moved = %+v, want %+v", got, want)
+	}
+	if err := os.Remove(f.ref.Archived().Path); err != nil {
+		t.Fatal(err)
+	}
+	_, err = project.ResolveApproval(f.Dir, fixtureSlug, &movedBase)
+	wantSysError(t, err, "candidate", "source_provenance_changed", 1)
 }
 
 // kogen-shaping shape/approve_test.go publishes receipts directly.

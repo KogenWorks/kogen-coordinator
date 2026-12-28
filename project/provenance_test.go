@@ -1194,6 +1194,142 @@ func TestResolveApprovalPinsAStaleMarkersReceiptByItsDigest(t *testing.T) {
 	sourceErr(t, errOf(ResolveApproval(root, slug, current)), "expected SHA-256 "+bound.SHA256)
 }
 
+func TestResolveApprovalStaleBaseUnchangedIntent(t *testing.T) {
+	cases := []struct {
+		name          string
+		advanceHead   bool
+		reshape       bool
+		mutateArchive func(t *testing.T, archivePath string)
+		wantErr       bool
+		wantArchived  bool
+	}{
+		{
+			name:         "stale base reshaped unchanged intent resolves archived receipt",
+			advanceHead:  true,
+			reshape:      true,
+			wantArchived: true,
+		},
+		{
+			name:        "stale base deleted archived receipt refuses",
+			advanceHead: true,
+			reshape:     true,
+			mutateArchive: func(t *testing.T, archivePath string) {
+				t.Helper()
+				if err := os.Remove(archivePath); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: true,
+		},
+		{
+			name:        "stale base damaged archived receipt refuses",
+			advanceHead: true,
+			reshape:     true,
+			mutateArchive: func(t *testing.T, archivePath string) {
+				t.Helper()
+				if err := os.WriteFile(archivePath, []byte("damaged\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: true,
+		},
+		{
+			name:         "stale base without reshape resolves current receipt",
+			advanceHead:  true,
+			reshape:      false,
+			wantArchived: false,
+		},
+		{
+			name:        "current base displaced receipt refuses",
+			advanceHead: false,
+			reshape:     true,
+			wantErr:     true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := gitRepo(t)
+			slug := "move"
+			writeFile(t, root, ".kogen/project.yaml", "version: 1\ncommands:\n  acceptance:\n    run: x\n    steps_dir: s\n")
+			writeFile(t, root, IntentMDPath(slug), "# Move\n\n## Source comparison\n\n- addressed\n")
+			git(t, root, "add", "-A")
+			git(t, root, "commit", "-q", "-m", "initial")
+
+			cfg, err := LoadConfig(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			paths, err := Baseline(root, slug, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sha := Hash(root, paths)
+			origin1, err := CaptureOrigin(root, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := CaptureSource(root, slug, cfg, ShapeSource{Request: "same request\n", Origin: origin1}); err != nil {
+				t.Fatal(err)
+			}
+			bound1, err := BindSource(root, slug)
+			if err != nil {
+				t.Fatal(err)
+			}
+			approval := &Approval{
+				Slug:             slug,
+				SHA256:           sha,
+				Base:             origin1.Head,
+				SourceProvenance: bound1.Map(),
+			}
+
+			if tc.advanceHead {
+				writeFile(t, root, "unrelated.txt", "main moved\n")
+				git(t, root, "add", "unrelated.txt")
+				git(t, root, "commit", "-q", "-m", "main moved")
+			}
+
+			if tc.reshape {
+				origin2, err := CaptureOrigin(root, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !tc.advanceHead {
+					origin2.Configuration = origin2.Configuration + "-changed"
+				}
+				if err := CaptureSource(root, slug, cfg, ShapeSource{Request: "same request\n", Origin: origin2}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			archivePath := bound1.Archived().Path
+			if tc.mutateArchive != nil {
+				tc.mutateArchive(t, archivePath)
+			}
+
+			got, err := ResolveApproval(root, slug, approval)
+			if tc.wantErr {
+				wantPath := bound1.Path
+				if tc.advanceHead {
+					wantPath = archivePath
+				}
+				sourceErr(t, err, wantPath+" (expected SHA-256 "+bound1.SHA256+")")
+				return
+			}
+			if err != nil {
+				t.Fatalf("got error %v, want nil", err)
+			}
+			want := bound1
+			if tc.wantArchived {
+				want = bound1.Archived()
+			}
+			if !got.Equal(want) {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
 func errOf(_ *SourceRef, err error) error { return err }
 
 func TestPublishSourceFlushesTheReceiptAndTheArchiveWithDurableSync(t *testing.T) {
