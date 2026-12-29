@@ -52,7 +52,7 @@ Outstanding before adoption: pair a coordinator revision containing this change 
 - `named-commands`, `TestNamedCommandsOrder`: `setup-N`, `fix-N`, the checks, then `acceptance`.
 - `external-rounds` and `executor-claude-code`, `TestExecutorRoleLineup`: `ExecutorClaudeCode` is `claude-code` and the executor of a role.
 - `approval-path` and `approval-json`, `TestApprovalPathAndJSON`: the approval file's path and exact bytes, and its round trip.
-- `exact-protected-replacement`, `TestApprovalOfExactProtectedReplacement` and `TestHistoricalProtectedReplacement`: lossless card input (ordinary and historical original eligibility), the opt-in approval field, original baseline and historical owner coverage union across consumers, receipt binding, and the read-only candidate check (see below).
+- `protected-edits`, `TestApprovalOfDeclaredProtectedEdits` and `TestApprovalPathAndJSON`: Intent declarations of protected file edits, their validation, the `allowed_protected` approval field and the candidate integrity check (see below).
 - `hash-line`, `TestHashIsTheDigestOfPathDigestLines`: the approval hash is recomputed with `crypto/sha256`.
 - `baseline-order` and `protect-glob`, `TestBaselineOrderAndProtectGlobs`: the order of the baseline and the `protect` patterns; `.kogen/models.yaml` is listed (right after `.kogen/project.yaml`) only when the project has it or a `protect` pattern lists it.
 - `intent-paths`, `TestIntentPaths`: the paths under `.kogen/intents/<slug>`.
@@ -210,11 +210,11 @@ Every exported member of `project`, `git` and `durable` that a consumer uses has
 | `project.Approval.ApprovedAt` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-shaping/shape/approve.go` | `TestApprovalPathAndJSON`, `TestApprovalOfTheBaselineHash`, `TestResolveApproval` |
 | `project.Approval.Approver` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-shaping/shape/approve.go` | `TestApprovalPathAndJSON`, `TestApprovalOfTheBaselineHash`, `TestResolveApproval` |
 | `project.Approval.Base` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-shaping/shape/approve.go`, `kogen-build/build/build_test.go` | `TestApprovalPathAndJSON` |
-| `project.Approval.ProtectedDiffSHA256` | forthcoming Shape and Build adapters | exact replacement wire contract below | `TestApprovalOfExactProtectedReplacement`, `TestHistoricalProtectedReplacement` |
+| `project.Approval.AllowedProtected` | forthcoming Shape and Build adapters | protected file edit contract below | `TestApprovalPathAndJSON` |
 | `project.Approval.SHA256` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-shaping/shape/approve.go` | `TestApprovalPathAndJSON`, `TestApprovalOfTheBaselineHash`, `TestResolveApproval` |
 | `project.Approval.Slug` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-shaping/shape/approve.go` | `TestApprovalPathAndJSON`, `TestApprovalOfTheBaselineHash`, `TestResolveApproval` |
 | `project.Approval.SourceProvenance` | kogen-shaping, kogen-build | `kogen-shaping/shape/approve.go` | `TestApprovalPathAndJSON`, `TestResolveApproval` |
-| `project.Approval.ValidateProtectedCandidate` | forthcoming Build adapter | exact replacement candidate contract below | `TestApprovalOfExactProtectedReplacement`, `TestHistoricalProtectedReplacement` |
+| `project.CheckProtectedEdits` | forthcoming Build adapter | protected file edit contract below | `TestApprovalOfDeclaredProtectedEdits` |
 | `project.ApprovalPath` | kogen, kogen-shaping, kogen-build | `kogen/cli/buildprogram/k_reviewretry_cli_test.go`, `kogen-shaping/shape/approve.go`, `kogen-build/build/blocker_test.go` | `TestApprovalPathAndJSON` |
 | `project.Baseline` | kogen, kogen-verification, kogen-shaping, kogen-build | `kogen/cli/buildprogram/helper_test.go`, `kogen-verification/verify/readiness_test.go`, `kogen-shaping/shape/approve_test.go` | `TestBaselineOrderAndProtectGlobs`, `TestApprovalOfTheBaselineHash`, `TestWritePackageFacts`, `TestCaptureSourcePublishesTheVersionOneReceipt` |
 | `project.BindSource` | kogen-shaping | `kogen-shaping/shape/approve.go` | `TestCaptureSourcePublishesTheVersionOneReceipt`, `TestSourceCustodyAndMessages`, `TestPublishSourceKeepsThePredecessor` |
@@ -260,7 +260,6 @@ Every exported member of `project`, `git` and `durable` that a consumer uses has
 | `project.Intent.Feasibility` | kogen-verification, kogen-shaping | `kogen-shaping/shape/window.go` | `TestIntentFields` |
 | `project.Intent.Model` | kogen-verification, kogen-shaping, kogen-build | `kogen-shaping/shape/window.go` | `TestIntentFields`, `TestCheckIntent` |
 | `project.Intent.ModelLine` | kogen-shaping, kogen-build | `kogen-shaping/shape/shape.go`, `kogen-build/build/legacy_test.go` | `TestIntentFields`, `TestCheckIntent` |
-| `project.Intent.ProtectedDiff` | forthcoming Shape adapter | exact replacement card contract below | `TestApprovalOfExactProtectedReplacement`, `TestHistoricalProtectedReplacement` |
 | `project.Intent.Root` | kogen-verification, kogen-shaping | `kogen-shaping/shape/window.go` | `TestIntentFields` |
 | `project.Intent.Slug` | kogen-verification, kogen-shaping, kogen-build | `kogen-shaping/shape/window.go` | `TestIntentFields` |
 | `project.Intent.SlugLine` | kogen-shaping | `kogen-shaping/shape/window.go` | `TestIntentFields` |
@@ -291,6 +290,13 @@ Every exported member of `project`, `git` and `durable` that a consumer uses has
 | `project.ParseConfig` | kogen, kogen-shaping, kogen-build | `kogen-build/build/lineup_test.go` | `TestConfigPathAndLoad`, `TestConfigRefusesModelsKey`, `TestConfigInvalidNamesTheLines`, `TestConfigNotInitialized`, `TestExecutorRoleLineup`, `TestTemplateAndRenderConfig` |
 | `project.ParseGherkin` | kogen, kogen-verification, kogen-shaping, kogen-build | `kogen/cli/approve_deadline_test.go` | `TestParseGherkinOutlineRowsAndBackground` |
 | `project.ParseStages` | kogen-shaping, kogen-build | `kogen-shaping/shape/approve.go`, `kogen-build/build/stages_plan_test.go` | `TestParseStages` |
+| `project.ProtectedEdit` | forthcoming Shape and Build adapters | protected file edit contract below | `TestApprovalOfDeclaredProtectedEdits`, `TestApprovalPathAndJSON` |
+| `project.ProtectedEdit.Path` | forthcoming Shape and Build adapters | protected file edit contract below | `TestApprovalOfDeclaredProtectedEdits`, `TestApprovalPathAndJSON` |
+| `project.ProtectedEdit.Reason` | forthcoming Shape and Build adapters | protected file edit contract below | `TestApprovalOfDeclaredProtectedEdits`, `TestApprovalPathAndJSON` |
+| `project.ProtectedEditMistake` | forthcoming Shape adapter | protected file edit contract below | `TestApprovalOfDeclaredProtectedEdits` |
+| `project.ProtectedEditMistake.Line` | forthcoming Shape adapter | protected file edit contract below | `TestApprovalOfDeclaredProtectedEdits` |
+| `project.ProtectedEditMistake.Text` | forthcoming Shape adapter | protected file edit contract below | `TestApprovalOfDeclaredProtectedEdits` |
+| `project.ProtectedEdits` | forthcoming Shape adapter | protected file edit contract below | `TestApprovalOfDeclaredProtectedEdits` |
 | `project.ProjectRunner` | kogen-verification, kogen-shaping | `kogen-shaping/shape/init.go` | `TestDetectAndAcceptanceCommand` |
 | `project.Protected` | kogen-shaping | `kogen-shaping/shape/context_test.go` | `TestBaselineOrderAndProtectGlobs` |
 | `project.PublishSource` | kogen-shaping | `kogen-shaping/shape/approve_test.go` | `TestPublishSourceKeepsThePredecessor` |
@@ -344,67 +350,54 @@ Every exported member of `project`, `git` and `durable` that a consumer uses has
 | `project.Stage.Goal` | kogen-shaping, kogen-build | `kogen-shaping/shape/approve.go` | `TestParseStages` |
 | `project.Stage.ID` | kogen-shaping, kogen-build | `kogen-shaping/shape/approve.go` | `TestParseStages` |
 | `project.Stage.Title` | kogen-shaping, kogen-build | `kogen-shaping/shape/approve.go` | `TestParseStages` |
+| `project.StartFileReader` | forthcoming Build adapter | protected file edit contract below | `TestApprovalOfDeclaredProtectedEdits` |
 | `project.Step` | kogen-shaping | `kogen-shaping/shape/stepcheck_test.go` | `TestParseGherkinOutlineRowsAndBackground` |
 | `project.Step.Keyword` | kogen, kogen-verification, kogen-shaping, kogen-build | `kogen/cli/approve_deadline_test.go`, `kogen-verification/verify/report.go` | `TestParseGherkinOutlineRowsAndBackground` |
 | `project.Step.Line` | kogen, kogen-verification, kogen-shaping, kogen-build | `kogen/cli/approve_deadline_test.go`, `kogen-verification/verify/report.go` | `TestParseGherkinOutlineRowsAndBackground` |
 | `project.Step.Text` | kogen, kogen-verification, kogen-shaping, kogen-build | `kogen/cli/approve_deadline_test.go`, `kogen-verification/verify/report.go` | `TestParseGherkinOutlineRowsAndBackground` |
 | `project.Template` | kogen-shaping, kogen-build | `kogen-shaping/shape/init.go`, `kogen-build/build/facts_test.go` | `TestTemplateAndRenderConfig` |
+| `project.ValidateProtectedEdits` | forthcoming Shape adapter | protected file edit contract below | `TestApprovalOfDeclaredProtectedEdits` |
 | `project.ValidateSource` | kogen-shaping, kogen-build | `kogen-shaping/shape/approve.go`, `kogen-shaping/shape/refine.go` | `TestSourceCustodyAndMessages`, `TestSourceRefreshRefineAndRestore` |
 | `project.WriteApproval` | kogen, kogen-build | `kogen/cli/buildprogram/helper_test.go` | `TestApprovalPathAndJSON`, `TestApprovalOfTheBaselineHash` |
 | `project.WritePackageFacts` | kogen-verification, kogen-shaping, kogen-build | `kogen-shaping/shape/approve.go`, `kogen-build/build/facts.go` | `TestWritePackageFacts` |
 | `route.Steps`, `route.Cycle`, `route.Resume`, `route.Stage*` | kogen-build, kogen-review (the review stages) | `kogen-build/build/route.go`, `kogen-build/build/builder.go`, `kogen-review/review/independent.go` | `TestRouteCycleAndResume` |
 
-## Exact protected replacement contract
+## Protected file edit contract
 
-- **Card input:** `(*project.Intent).ProtectedDiff() ([]byte, error)` returns `(nil, nil)` for an absent
-  `.kogen/intents/<slug>/protected-changes.json`, the exact bytes in card order for a valid file, or
-  `(nil, err)` on refusal. The file is one nonempty UTF-8 JSON array in card order. Each object has
-  exactly three unique string keys: `path`, `before`, `after`. `path` is an exact repository-relative
-  slash path to an existing regular file without dot components, traversal, Git metadata or symlink
-  components, eligible either in the requesting Intent's ordinary `Baseline` (from the original
-  checkout and Intent) or as a historical original in another Intent's original automatic coverage
-  (inside `.kogen/intents/<owner>/` or listed in its `Acceptance:` list, where
-  `.kogen/intents/<owner>/intent.md` is an existing regular file whose `Slug:` matches `<owner>`,
-  without relinting historical scenarios or recursing through historical proposals). Ordinary
-  eligibility wins unchanged. `before` and `after` are standard padded base64 of the entire byte
-  sequences (including any final newline). `""` means zero bytes, not deletion. No additions,
-  deletions, renames, mode changes, patterns, no-ops, duplicate identities (including hardlink
-  aliases), or replacement of the proposal itself. An Intent overlay (including via `CheckIntent`
-  before the new package exists on disk) can supply proposal bytes without changing `Intent`
-  acceptance/step ownership, and never supplies target membership, historical owner declarations,
-  candidate configuration, or `before` bytes.
-- **Baseline and consumers:** `project.Baseline(root, slug, cfg)` retains ordinary path order and
-  appends once (sorted and deduplicated) the original automatic coverage of historical owners reached
-  by `.kogen/intents/<slug>/protected-changes.json` on disk (including their other listed steps and
-  Intent files), without authorizing edits to unnamed siblings and without recursing through
-  historical proposals. Invalid historical expansion fails closed. Without a proposal, ordinary
-  paths, hashes and acceptance remain unchanged. That baseline membership carries through `Hash`,
-  `WritePackageFacts` (sorted `paths` and `sha256`), `CaptureSource`, `RefreshSource`, `RefineSource`,
-  `ResolveApproval`, and `ResolveReplay` (`Paths` and `Hash`, retaining versioned additions and
-  ordering) using existing wire and digest framing and no second approval.
-- **Approval:** Shape must render the decoded path and the exact before-to-after diff on the ordinary
-  approval card while keeping Shape ownership enforcement intact. Under existing approval custody,
-  recheck the same base, card hash and inputs at confirmation, then use `WriteApproval`.
-  `Approval.ProtectedDiffSHA256` is the lowercase hex SHA-256 of the exact proposal bytes shown,
-  stored as `protected_diff_sha256,omitempty`. The proposal is also an ordinary Intent file in the
-  contract hash. `Slug`, `Base`, `SHA256` (the original whole baseline), and `SourceProvenance` retain
-  their meaning. Bind the existing receipt as usual; there is no second receipt. With no proposal the
-  marker is omitted and ordinary JSON and hashes are unchanged. Request text or the presence of the
-  file cannot opt an old approval in.
-- **Candidate:** `(*project.Approval).ValidateProtectedCandidate(root, slug, candidate string) error`
-  takes a record from `ReadApproval(root, slug)` under the consumer's stable checkout and candidate
-  custody. It checks the original Intent, any recorded base against original HEAD, the original
-  full baseline hash, and resolves any receipt on the original checkout. With a marker, the base
-  must be nonempty and the proposal must still be in the original baseline, match the marker and
-  validate against the original target bytes. Candidate replacements must be regular files at the
-  exact paths with their original modes and approved new bytes; symlinks cannot stand in for them.
-  Every other original baseline path — including the proposal and any historical Intent files or
-  siblings reached through historical coverage — retains its original baseline facts. Candidate
-  configuration never determines membership. Without the marker the entire original baseline must
-  match unchanged, and an empty legacy base is allowed. Unreadable files do not match. The check
-  neither writes nor repairs anything, and does not replace other Build checks.
+- **Declaration:** a standalone line `This change edits protected file <exact repository-relative path>: <reason>.`
+  starting in the first column of `intent.md`; a trailing carriage return or spaces are ignored. The
+  path ends at the first `: ` and the reason is the nonblank text before the final period. Fenced
+  blocks, indented blocks, HTML comments and the sections `## Source comparison`, `## Feasibility` and
+  `## Tests` (up to the next level-one or level-two heading) are ignored. Any other line starting with
+  `This change edits protected` is a mistake. `project.ProtectedEdits(text)` returns the
+  `[]ProtectedEdit` (JSON `path`, `reason`) and the `[]ProtectedEditMistake` (`Line`, `Text`), both in
+  text order.
+- **Validation:** `project.ValidateProtectedEdits(root, slug, cfg, intent)` returns the edits sorted by
+  path, or one `intent/protected_edits` error with a line per problem. It refuses a mistake, a path
+  declared twice, a wildcard (`*`, `?`) or non-normal path, a `.git` component, local custody
+  (`.kogen/local/`), the Intent's own directory and `Acceptance:` paths, a path the Intent also
+  retires, an existing target that is not a regular file or is reached through a symlink, and an
+  unprotected path. Protected means: in `Baseline`, a file of an earlier Intent (under its directory
+  or in its `Acceptance:` list), matching `protect` (also when absent), or `project.ModelsPath` (also
+  when absent).
+- **Approval:** `Approval.AllowedProtected` is stored as `allowed_protected,omitempty`, written by
+  `EncodeApproval` and read by `ReadApproval`. Without allowances the approval bytes are unchanged.
+  `Baseline` is the ordinary list and reads no proposal.
+- **Integrity:** `project.CheckProtectedEdits(startCfg, readStart, candidateRoot, allowed)` returns one
+  string per problem, naming the path; none means accepted. `startCfg` is the committed start
+  configuration as `ParseConfig` reads it, never the candidate's or a host-local override, and
+  `readStart` (a `StartFileReader`) returns the committed start bytes, mode and existence of a path.
+  A candidate file that is a symlink, is reached through one, is hardlinked or is not regular is
+  refused, as is a deletion (except `.kogen/models.yaml` when the reason says remove, delete, retire
+  or drop). A changed file is further judged by its kind: the project configuration (valid, keeps its
+  checks, acceptance variables, setup, fix and `protect` entries unless the reason names them, and
+  never weakens a command), the model lineup (valid), `package.json`, `go.mod` (read with
+  `go mod edit -json`, so `go` must be on `PATH`), `mix.exs`, `pyproject.toml`, `Cargo.toml`
+  (guarded keys, directives, lines and tables stay unless the reason names them), lockfiles
+  (`package-lock.json` and `go.sum` are checked against their sibling manifest, others are not
+  empty; a `package-lock.json` git dependency without `integrity` is refused) and check scripts (keep
+  their execute bits, a command and `set -e`, and gain no `exit 0` or ignored error).
 
 This component supplies the data and predicate only. It does not infer owner intent, render the
-card, apply replacements, sign or publish candidates. Shape and Build integration are separate
-native deliveries.
+approval card or sign candidates. Shape and Build integration are separate native deliveries.
 - `silencing-api`, `TestSilencingAPI`: the exported interface of package `silencing` that kogen-build and kogen-shaping call: `Find`, `Compare` and `Permissions`, the types `Marker`, `Options`, `Result`, `Rise`, `FileRise`, `ConfigChange`, `Permission` and `Mistake` with their fields, one marker with its line, tool, rule and form, one permission and one mistake, and one rise between two trees.

@@ -27,28 +27,7 @@ import (
 // The team lineup is opt-in: it is left out only when the project has no such file (Lstat reports
 // that it does not exist) and no `protect` pattern lists it. The host-local lineup and checks files
 // are never added.
-//
-// When the Intent carries an exact protected replacement proposal on disk, the ordinary list is
-// extended once with the automatic coverage of the historical owners its rows reach (see
-// historicalCoverage). Without a proposal the ordinary order, hashes and acceptance are unchanged.
 func Baseline(root, slug string, cfg *Config) ([]string, error) {
-	paths, err := ordinaryBaseline(root, slug, cfg)
-	if err != nil || !intentSlugPath(slug) {
-		return paths, err
-	}
-	data, info, err := readProtectedDiff(root, slug, nil)
-	if err != nil {
-		return nil, err
-	}
-	if data == nil {
-		return paths, nil
-	}
-	return historicalCoverage(root, slug, paths, data, info)
-}
-
-// ordinaryBaseline is the baseline without the historical replacement extension: the Intent's own
-// automatic coverage, the project configuration, the protect matches and the team models file.
-func ordinaryBaseline(root, slug string, cfg *Config) ([]string, error) {
 	var intentFiles []string
 	dir := filepath.Join(root, IntentDir(slug))
 	walkErr := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -131,11 +110,10 @@ func Protected(root string, cfg *Config) ([]string, error) {
 	}
 	var matched []string
 	for _, entry := range cfg.Protect {
-		pat := strings.TrimRight(entry, "/")
-		re := globRegexp(pat)
+		matches := protectMatcher(entry)
 		exists, literal := false, false
 		for _, f := range files {
-			if re.MatchString(f) || strings.HasPrefix(f, pat+"/") {
+			if matches(f) {
 				matched = append(matched, f)
 				if info, err := os.Stat(filepath.Join(root, f)); err == nil && !info.IsDir() {
 					exists = true
@@ -168,6 +146,12 @@ func Protected(root string, cfg *Config) ([]string, error) {
 	matched = uniqStrings(matched)
 	slices.Sort(matched)
 	return matched, nil
+}
+
+func protectMatcher(entry string) func(string) bool {
+	pat := strings.TrimRight(entry, "/")
+	re := globRegexp(pat)
+	return func(p string) bool { return re.MatchString(p) || strings.HasPrefix(p, pat+"/") }
 }
 
 // globRegexp turns a protect pattern into an anchored regexp: `**/` any folders, `**` anything,
@@ -222,19 +206,13 @@ func Hash(root string, paths []string) string {
 // HashWithUnreadable returns the approval hash and the sorted paths with non-absence read errors.
 // Duplicate paths contribute and appear once per occurrence.
 func HashWithUnreadable(root string, paths []string) (string, []string) {
-	return hashPathDigests(paths, func(p string) ([sha256.Size]byte, error) {
-		return fileDigest(filepath.Join(root, p))
-	})
-}
-
-func hashPathDigests(paths []string, readDigest func(string) ([sha256.Size]byte, error)) (string, []string) {
 	var unreadable []string
 	sorted := slices.Clone(paths)
 	slices.Sort(sorted)
 	var buf bytes.Buffer
 	for _, p := range sorted {
 		digest := "missing"
-		if sum, err := readDigest(p); err == nil {
+		if sum, err := fileDigest(filepath.Join(root, p)); err == nil {
 			digest = hex.EncodeToString(sum[:])
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			digest = "unreadable"
@@ -264,14 +242,13 @@ func fileDigest(path string) ([sha256.Size]byte, error) {
 
 // Approval is `.kogen/local/approvals/<slug>.json` (AUT-2).
 type Approval struct {
-	Slug             string         `json:"slug"`
-	SHA256           string         `json:"sha256"`
-	Base             string         `json:"base,omitempty"`
-	Approver         string         `json:"approver"`
-	ApprovedAt       string         `json:"approved_at"`
-	SourceProvenance map[string]any `json:"source_provenance"`
-	// ProtectedDiffSHA256 binds the exact proposal bytes shown on the approval card.
-	ProtectedDiffSHA256 string `json:"protected_diff_sha256,omitempty"`
+	Slug             string          `json:"slug"`
+	SHA256           string          `json:"sha256"`
+	Base             string          `json:"base,omitempty"`
+	Approver         string          `json:"approver"`
+	ApprovedAt       string          `json:"approved_at"`
+	SourceProvenance map[string]any  `json:"source_provenance"`
+	AllowedProtected []ProtectedEdit `json:"allowed_protected,omitempty"`
 }
 
 // ApprovalPath is the approval file of an Intent (an absolute path under root).

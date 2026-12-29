@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -234,7 +235,7 @@ func init() {
 		}
 	})
 	bind(`a written approval for "(.*)"`, func(w *world, a []string) {
-		approval := project.Approval{Slug: a[0], SHA256: "abc", Base: "def", Approver: "someone <a&b>", ApprovedAt: "2026-01-02T03:04:05Z", ProtectedDiffSHA256: "fed"}
+		approval := project.Approval{Slug: a[0], SHA256: "abc", Base: "def", Approver: "someone <a&b>", ApprovedAt: "2026-01-02T03:04:05Z", AllowedProtected: []project.ProtectedEdit{{Path: "go.sum", Reason: "refresh the sums"}}}
 		w.ok(project.WriteApproval(w.root, approval))
 		w.data["approval"] = approval
 	})
@@ -245,8 +246,9 @@ func init() {
 	})
 	bind(`it equals what was written`, func(w *world, _ []string) {
 		got, want := w.data["read"].(*project.Approval), w.data["approval"].(project.Approval)
-		w.equal("approval", strings.Join([]string{got.Slug, got.SHA256, got.Base, got.Approver, got.ApprovedAt, got.ProtectedDiffSHA256}, "|"),
-			strings.Join([]string{want.Slug, want.SHA256, want.Base, want.Approver, want.ApprovedAt, want.ProtectedDiffSHA256}, "|"))
+		if !reflect.DeepEqual(*got, want) {
+			w.t.Fatalf("approval: got %+v, want %+v", *got, want)
+		}
 	})
 	bind(`a file for "(.*)" that records "(.*)" is refused`, func(w *world, a []string) {
 		b, err := os.ReadFile(project.ApprovalPath(w.root, a[1]))
