@@ -55,7 +55,6 @@ Outstanding before adoption: pair a coordinator revision containing this change 
 - `exact-protected-replacement`, `TestApprovalOfExactProtectedReplacement` and `TestHistoricalProtectedReplacement`: lossless card input (ordinary and historical original eligibility), the opt-in approval field, original baseline and historical owner coverage union across consumers, receipt binding, and the read-only candidate check (see below).
 - `hash-line`, `TestHashIsTheDigestOfPathDigestLines`: the approval hash is recomputed with `crypto/sha256`.
 - `baseline-order` and `protect-glob`, `TestBaselineOrderAndProtectGlobs`: the order of the baseline and the `protect` patterns; `.kogen/models.yaml` is listed (right after `.kogen/project.yaml`) only when the project has it or a `protect` pattern lists it.
-- `rules-api` and `rules-fixture`, `TestRulesAPI` and `TestRulesConsumerFixture`: the exported API of package `rules` (`ConfigPath`, `RequestTimeout`, `LoadConfig`, `Load`, `Options`, `Snapshot` and its JSON tags, `Rule`, `Error` classes) and the offline consumer fixture `rules/testdata/consumer/{response,snapshot}.json`.
 - `intent-paths`, `TestIntentPaths`: the paths under `.kogen/intents/<slug>`.
 - `model-line` and `model-none`, `TestParseModelSpec`: the Model line.
 - `intent-lint`, `intent-title-limit` and `tests-layers`, `TestCheckIntent`: the lint error, the 50-character title limit and the five test layers.

@@ -1,0 +1,61 @@
+# Pin Studio rules in knowledge and retire rules
+
+Slug: pin-studio-rules-in-knowledge
+Model: not applicable — knowledge.Prepare performs synchronous single-run intake and digest verification with no multi-step state machine, and retiring package rules removes an unused path.
+Acceptance:
+- .kogen/intents/pin-studio-rules-in-knowledge/acceptance.feature
+- features/steps/pin-studio-rules-in-knowledge__rules.js
+- features/steps/pin-studio-rules-in-knowledge__driver/main.go
+
+Pin Studio rules in `knowledge.Prepare` (`.kogen/local/knowledge/`) and retire package `rules` (`rules/config.go`, `rules/rules.go`, `.kogen/studio-rules.yaml`), its contract test, its living spec feature, and its documentation.
+
+In `knowledge/prepare.go` and `knowledge/studio.go`:
+- Add `Repo string` to `knowledge.Request`, and add `Repo string` (`json:"repo,omitempty"`) plus `Rules string` (`json:"rules_sha256,omitempty"`) to `record`.
+- In `Prepare`, reject `r.Repo != ""` when `r.Product == "" && r.Workspace == ""` (`Studio workspace and product required`), and reject non-empty `r.Repo` failing `component(r.Repo)` or containing whitespace or control runes.
+- In `r.read`, reject trailing tokens after the JSON-RPC response object (`dec.Token() != io.EOF`).
+- Only when `r.Repo != ""` and `!r.Resume` (after `m.Sources` and the `if r.Resume` return), call `r.read` on `studio_workflow` (`action: "rules"`, `product_id: r.Product`, `repo: r.Repo`; `r.read` adds `workspace_id`).
+- Validate the raw JSON reply strictly: object with no duplicate keys or trailing data, `"product"` == `r.Product`, `"repo"` == `r.Repo`, non-null `"rules"` array; each rule an object with no duplicate keys, string `id`/`scope`/`topic`/`owner`/`text` (first four non-empty), present non-null `revision`, present `overrides` key (null allowed), unique `id` and `topic`. Refuse invalid replies without publishing.
+- Set `m.Rules` to the lowercase hex SHA-256 of the compact JSON array of validated rules in order (HTML escaping off, trailing newline stripped; empty slice non-nil). When non-empty, include an advisory `## Studio rules` section (fixed advisory guidance; cannot approve, skip checks, or alter protected paths; each rule's `id`, `revision`, `scope`, `topic`, `owner`, `text` in order) in `knowledge/shape.md`, `knowledge/build.md`, and `knowledge/review.md` before Canon guidance. Existing token-leak checks cover all files.
+- On `r.Resume`, make zero `studio_workflow` `rules` calls; keep `want.Repo = r.Repo`; in `verify`, when `r.Repo != ""` require non-empty `stored.Rules` and set `want.Rules = stored.Rules`, else keep `want.Rules == ""`. When `r.Repo == ""`, make zero `studio_workflow` `rules` calls and omit `repo`/`rules_sha256` from `manifest.json`.
+- Document optional `Repo` and fixed-at-intake Studio rules in `knowledge/README.md`.
+
+Retire package `rules`, its contract, spec, and docs:
+- Delete `rules/`, `contract/rules_test.go`, and `spec/features/rules.feature`; remove the `rules-api`/`rules-fixture` bullet from `contract/README.md`.
+- Remove `# Studio rule snapshots` (`RUL-1`..`RUL-8`) from `spec/prose/04-rules-and-record.md` (keep `REC-1`..`REC-5`), remove "Studio rule snapshots" from `spec/README.md`, and remove the `rules` import, unused imports, rules helpers, and rules bindings from `spec/service_test.go` (keep `record` helpers/bindings).
+- Remove the `rules` bullet and `## Studio rule snapshots` section from `README.md`; mention Studio rules in the `knowledge` bullet.
+- Exclude `features/steps/rules-cancelled-context-before-token__driver/main.go` and `features/steps/rules-reject-duplicate-json-keys__driver/main.go` from `go build ./...` via `.kogen/intents/pin-studio-rules-in-knowledge/protected-changes.json` (`path`, `before`, `after` padded base64 full bytes), prepending `//go:build ignore` and a blank line before `package main`.
+- Defer `controls.json` with a non-blank `deferred` reason naming >8 files and protected drivers, omitting `correct`, and listing all scenarios under `unproven` with `needs`: `features/steps/rules-cancelled-context-before-token__driver/main.go`.
+
+Add tests in `knowledge/prepare_test.go` covering `r1` intake into `shape.md`, `build.md`, `review.md`, and `manifest.json`; zero `studio_workflow` `rules` calls and kept `r1` on `Resume: true` after Studio flips to `r2`; fresh checkout getting `r2`; empty rules; tampered files; changed/omitted `Repo`; invalid `Repo`/missing Studio fields; malformed/trailing-data replies; and token leaks.
+
+Unchanged: `project`, `git`, `durable`, `route`, `silencing`, `record`, and existing pin-only, queue-item-only, and Canon-only snapshots. `go build ./...`, `go vet ./...`, `GOFLAGS=-trimpath go test ./...`, and `sh spec/check.sh` stay green.
+
+## Decisions
+- Pin Studio rules in knowledge.Prepare and knowledge/studio.go by adding Repo string to knowledge.Request and Repo and Rules (json:"repo,omitempty" and json:"rules_sha256,omitempty") to record (decision: D1, round 1) (constraint: Reject r.Repo != "" when r.Product == "" && r.Workspace == "" with Studio workspace and product required, and reject non-empty r.Repo failing component(r.Repo) or containing whitespace or control runes) (constraint: Reject trailing tokens after the JSON-RPC response object in r.read (dec.Token() != io.EOF)) (constraint: Fetch studio_workflow rules only when r.Repo != "" and !r.Resume after m.Sources and the if r.Resume return, validate the raw JSON reply strictly without publishing invalid replies, and preserve existing token-leak checks across all files) (evidence: knowledge/prepare.go; knowledge/studio.go; rules/rules.go) (source: request)
+- Compute m.Rules as the lowercase hex SHA-256 of the compact JSON array of validated rules in order (HTML escaping off, trailing newline stripped, empty slice non-nil) and keep pinned rules immutable on Resume (decision: D2, round 1) (constraint: When rules are non-empty, include an advisory ## Studio rules section with each rule's id, revision, scope, topic, owner, and text in order in knowledge/shape.md, knowledge/build.md, and knowledge/review.md before Canon guidance) (constraint: On r.Resume make zero studio_workflow rules calls, keep want.Repo = r.Repo, and in verify require non-empty stored.Rules and set want.Rules = stored.Rules when r.Repo != "" else keep want.Rules == "") (constraint: When r.Repo == "" make zero studio_workflow rules calls and omit repo and rules_sha256 from manifest.json) (evidence: knowledge/prepare.go; knowledge/prepare_test.go; knowledge/README.md) (source: request)
+- Retire package rules along with its contract test, living spec feature, prose, bindings, and documentation, and exclude the two historical rules Go drivers via protected-changes.json (decision: D3, round 1) (constraint: Delete rules/, contract/rules_test.go, and spec/features/rules.feature, and remove retired rules references from contract/README.md, spec/prose/04-rules-and-record.md, spec/README.md, spec/service_test.go, and README.md while keeping REC-1 through REC-5 and record helpers/bindings) (constraint: Exclude features/steps/rules-cancelled-context-before-token__driver/main.go and features/steps/rules-reject-duplicate-json-keys__driver/main.go from go build ./... via .kogen/intents/pin-studio-rules-in-knowledge/protected-changes.json by prepending //go:build ignore and a blank line before package main) (constraint: Defer controls.json because the change touches more than 8 files and requires protected replacement of the two historical Go drivers; keep project, git, durable, route, silencing, record, and existing pin-only, queue-item-only, and Canon-only snapshots unchanged) (evidence: rules/config.go; rules/rules.go; contract/rules_test.go; contract/README.md; spec/features/rules.feature; spec/prose/04-rules-and-record.md; spec/README.md; spec/service_test.go; features/steps/rules-cancelled-context-before-token__driver/main.go; features/steps/rules-reject-duplicate-json-keys__driver/main.go; project/protected_changes.go) (source: request)
+
+## Source comparison
+- Addressed: `knowledge.Request` `Repo string`, `record` `Repo` (`json:"repo,omitempty"`) and `Rules` (`json:"rules_sha256,omitempty"`), `Prepare` validation of `r.Repo` and missing Studio fields, `r.read` trailing-token rejection (`dec.Token() != io.EOF`), `studio_workflow` `action: "rules"` fetch gated on `r.Repo != "" && !r.Resume`, strict raw JSON validation, `m.Rules` SHA-256 hashing, advisory `## Studio rules` rendering in `knowledge/shape.md`, `knowledge/build.md`, and `knowledge/review.md` before Canon guidance, `Resume: true` verification with zero `studio_workflow` `rules` calls, `r.Repo == ""` omission, token-leak protection, `knowledge/README.md` update, and `knowledge/prepare_test.go` coverage.
+- Addressed: retirement of `rules/`, `contract/rules_test.go`, `spec/features/rules.feature`, `contract/README.md` (`rules-api`/`rules-fixture`), `spec/prose/04-rules-and-record.md` (`# Studio rule snapshots`, `RUL-1`..`RUL-8`), `spec/README.md`, `spec/service_test.go` (rules helpers/bindings), and `README.md` (`rules` bullet and `## Studio rule snapshots`), while keeping `REC-1`..`REC-5` and `record` helpers/bindings.
+- Addressed: protected replacement of `features/steps/rules-cancelled-context-before-token__driver/main.go` and `features/steps/rules-reject-duplicate-json-keys__driver/main.go` via `.kogen/intents/pin-studio-rules-in-knowledge/protected-changes.json` prepending `//go:build ignore` before `package main`, and deferred `controls.json`.
+- Preserved unchanged: `project`, `git`, `durable`, `route`, `silencing`, `record`, existing pin-only, queue-item-only, and Canon-only snapshots, and configured checks (`go build ./...`, `go vet ./...`, `GOFLAGS=-trimpath go test ./...`, `sh spec/check.sh`).
+- Omitted or conflicting: none.
+
+## Proof size
+`knowledge.Prepare` is an exported Go library function with no CLI entry point or existing owned step in `features/steps/`. A small Go driver (`features/steps/pin-studio-rules-in-knowledge__driver/main.go`) is required to host the stand-in Studio MCP `httptest` server, invoke `knowledge.Prepare`, and report outcomes to the Cucumber steps.
+
+## One-time proofs
+- Package rules, its contract test, and its spec feature are gone with no active imports left: `test ! -e rules && test ! -e contract/rules_test.go && test ! -e spec/features/rules.feature && ! grep -rn 'kogen-coordinator/rules' knowledge/ project/ git/ durable/ route/ silencing/ record/ contract/ spec/`
+
+## Tests
+- Repo intake pins Studio rules in shape.md, build.md, review.md before Canon guidance and records repo and rules_sha256 in manifest.json: integration tests in knowledge/prepare_test.go and acceptance scenario through knowledge.Prepare (integration)
+- Resume makes zero studio_workflow rules calls and preserves pinned rules after Studio changes, while a fresh checkout fetches the updated rules: integration tests in knowledge/prepare_test.go and acceptance scenario through knowledge.Prepare (integration)
+- Empty Studio rules record rules_sha256 without a Studio rules section, and omitted Repo makes zero studio_workflow rules calls and omits repo and rules_sha256 from manifest.json: integration tests in knowledge/prepare_test.go and acceptance scenario through knowledge.Prepare (integration)
+- Tampered files, changed Repo, omitted Repo on Resume, invalid Repo, missing Studio fields, malformed or trailing-data replies, and token leaks fail closed without publishing: negative integration tests in knowledge/prepare_test.go and acceptance scenarios through knowledge.Prepare (integration)
+- Documentation and living spec omit retired Studio rule snapshots while keeping REC-1 through REC-5 and documenting Studio rules in knowledge/README.md: acceptance scenario running the documentation and spec grep check (scenario)
+- Historical rules Go drivers carry //go:build ignore so go build ./... succeeds after package rules is deleted: acceptance scenario verifying both driver headers and existing configured checks compile, vet, go-test, and spec (scenario)
+- Unchanged packages and existing pin-only, queue-item-only, and Canon-only snapshots remain intact: existing configured checks compile, vet, go-test, and spec (existing)
+
+## Feasibility
+- none

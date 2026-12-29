@@ -17,4 +17,4 @@ quint run spec/model/route.qnt --invariants bounded reviewedBeforeCommit --max-s
 
 Each distinct finished run is kept as its inputs, calls and outcome.
 
-Covered: routing, the Build lock, the Build commit, configuration, protected paths, approvals, Intent stages, Studio rule snapshots and the run record. Other packages and behaviour are held by `go test ./...` alone.
+Covered: routing, the Build lock, the Build commit, configuration, protected paths, approvals, Intent stages and the run record. Other packages and behaviour are held by `go test ./...` alone.

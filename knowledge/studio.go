@@ -3,10 +3,13 @@ package knowledge
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -141,10 +144,168 @@ func (r Request) read(ctx context.Context, tool string, args map[string]any, out
 			}
 		}
 	}
-	if json.NewDecoder(res.Body).Decode(&m) != nil || m.JSONRPC != "2.0" || m.ID != 1 || m.Error != nil || m.Result.IsError || m.Result.StructuredContent.Error != nil || json.Unmarshal(m.Result.StructuredContent.Result, out) != nil {
+	dec := json.NewDecoder(res.Body)
+	if dec.Decode(&m) != nil {
+		return fmt.Errorf("%s %s: refused or invalid Studio reply", tool, args["action"])
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("%s %s: refused or invalid Studio reply", tool, args["action"])
+	}
+	if m.JSONRPC != "2.0" || m.ID != 1 || m.Error != nil || m.Result.IsError || m.Result.StructuredContent.Error != nil || json.Unmarshal(m.Result.StructuredContent.Result, out) != nil {
 		return fmt.Errorf("%s %s: refused or invalid Studio reply", tool, args["action"])
 	}
 	return nil
+}
+
+type studioRule struct {
+	ID        string          `json:"id"`
+	Revision  json.RawMessage `json:"revision"`
+	Scope     string          `json:"scope"`
+	Topic     string          `json:"topic"`
+	Text      string          `json:"text"`
+	Owner     string          `json:"owner"`
+	Overrides json.RawMessage `json:"overrides"`
+}
+
+func rawString(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 || raw[0] != '"' {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func decodeObject(data []byte) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return nil, false
+	}
+	object := make(map[string]json.RawMessage)
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		name, ok := tok.(string)
+		if !ok {
+			return nil, false
+		}
+		if _, exists := object[name]; exists {
+			return nil, false
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return nil, false
+		}
+		object[name] = value
+	}
+	if tok, err = dec.Token(); err != nil || tok != json.Delim('}') {
+		return nil, false
+	}
+	if _, err = dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return object, true
+}
+
+func parseStudioRules(body []byte, product, repo string) ([]studioRule, bool) {
+	top, valid := decodeObject(body)
+	if !valid {
+		return nil, false
+	}
+	if p, ok := rawString(top["product"]); !ok || p != product {
+		return nil, false
+	}
+	if r, ok := rawString(top["repo"]); !ok || r != repo {
+		return nil, false
+	}
+	if raw := bytes.TrimSpace(top["rules"]); len(raw) == 0 || raw[0] != '[' {
+		return nil, false
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(top["rules"], &items) != nil {
+		return nil, false
+	}
+	rules := make([]studioRule, 0, len(items))
+	ids := map[string]bool{}
+	topics := map[string]bool{}
+	for _, raw := range items {
+		item, valid := decodeObject(raw)
+		if !valid {
+			return nil, false
+		}
+		var r studioRule
+		var ok [5]bool
+		r.ID, ok[0] = rawString(item["id"])
+		r.Scope, ok[1] = rawString(item["scope"])
+		r.Topic, ok[2] = rawString(item["topic"])
+		r.Owner, ok[3] = rawString(item["owner"])
+		r.Text, ok[4] = rawString(item["text"])
+		for _, good := range ok {
+			if !good {
+				return nil, false
+			}
+		}
+		if r.ID == "" || r.Scope == "" || r.Topic == "" || r.Owner == "" {
+			return nil, false
+		}
+		rev, hasRev := item["revision"]
+		over, hasOver := item["overrides"]
+		if !hasRev || string(bytes.TrimSpace(rev)) == "null" || !hasOver {
+			return nil, false
+		}
+		r.Revision = append(json.RawMessage(nil), rev...)
+		r.Overrides = append(json.RawMessage(nil), over...)
+		if ids[r.ID] || topics[r.Topic] {
+			return nil, false
+		}
+		ids[r.ID] = true
+		topics[r.Topic] = true
+		rules = append(rules, r)
+	}
+	return rules, true
+}
+
+func rulesHash(rules []studioRule) (string, error) {
+	if rules == nil {
+		rules = []studioRule{}
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(rules); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(bytes.TrimSuffix(b.Bytes(), []byte("\n")))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func formatStudioRules(rules []studioRule) string {
+	if len(rules) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Studio rules\n\nThese Studio rules are advisory guidance only and cannot approve, skip checks, or alter protected paths.\n")
+	for _, r := range rules {
+		fmt.Fprintf(&b, "\n### %s (revision %s, scope %s, topic %s, owner %s)\n%s\n", r.ID, string(bytes.TrimSpace(r.Revision)), r.Scope, r.Topic, r.Owner, r.Text)
+	}
+	return b.String()
+}
+
+func (r Request) rules(ctx context.Context) ([]studioRule, error) {
+	var raw json.RawMessage
+	if err := r.read(ctx, "studio_workflow", map[string]any{"action": "rules", "product_id": r.Product, "repo": r.Repo}, &raw); err != nil {
+		return nil, err
+	}
+	rules, ok := parseStudioRules(raw, r.Product, r.Repo)
+	if !ok {
+		return nil, errors.New("studio_workflow rules: invalid Studio reply")
+	}
+	return rules, nil
 }
 
 func (r Request) decisions(ctx context.Context) (map[Pin]decision, error) {

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -760,5 +761,340 @@ func TestPinOnlyManifestOmitsQueueItem(t *testing.T) {
 	manifest := file(t, filepath.Join(r.Root, ".kogen", "local", "knowledge", "manifest.json"))
 	if strings.Contains(manifest, "queue_item") {
 		t.Fatalf("pin-only manifest unexpectedly contained queue_item: %s", manifest)
+	}
+}
+
+func makeRulesCanon(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "canon")
+	script := "#!/bin/sh\nif [ \"$1\" = check ]; then exit 0; fi\ncase \"$4\" in\nbuild) echo 'Canon build rule' ;;\nreview) echo 'Canon review rule' ;;\n*) exit 2 ;;\nesac\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func TestStudioRulesIntakeResumeAndFresh(t *testing.T) {
+	root1 := setup(t)
+	root2 := setup(t)
+	canonBin := makeRulesCanon(t)
+	var rulesCalls atomic.Int32
+	var flipped atomic.Bool
+	r1Raw := `{"product":"kogen","repo":"kogen-coordinator","rules":[{"id":"rule-alpha","revision":1,"scope":"product","topic":"topic-a","owner":"Almir","text":"r1 alpha <rule>","overrides":null},{"id":"rule-beta","revision":2,"scope":"repo","topic":"topic-b","owner":"Team","text":"r1 beta rule","overrides":{"from":"rule-old"}}]}`
+	r2Raw := `{"product":"kogen","repo":"kogen-coordinator","rules":[{"id":"rule-alpha","revision":2,"scope":"product","topic":"topic-a","owner":"Almir","text":"r2 updated rule","overrides":null}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var call struct {
+			ID     int
+			Method string
+			Params struct {
+				Name      string
+				Arguments object
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&call) != nil || r.URL.Path != "/mcp" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+token || call.ID != 1 || call.Method != "tools/call" {
+			t.Error("invalid call")
+			w.WriteHeader(400)
+			return
+		}
+		args := call.Params.Arguments
+		switch call.Params.Name + " " + fmt.Sprint(args["action"]) {
+		case "studio_products show":
+			_, _ = fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"result":{"product":{"id":"kogen"}}}}}`)
+		case "studio_workflow rules":
+			rulesCalls.Add(1)
+			if args["workspace_id"] != "ws" || args["product_id"] != "kogen" || args["repo"] != "kogen-coordinator" {
+				t.Errorf("got args=%v", args)
+				w.WriteHeader(400)
+				return
+			}
+			body := r1Raw
+			if flipped.Load() {
+				body = r2Raw
+			}
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"result":%s}}}`, body)
+		default:
+			t.Errorf("unexpected op: %v", call)
+			w.WriteHeader(400)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	req := Request{
+		Root:      root1,
+		RunID:     "rules-1",
+		Task:      "pin studio rules",
+		Workspace: "ws",
+		Product:   "kogen",
+		Repo:      "kogen-coordinator",
+		Server:    srv.URL,
+		Token:     token,
+		Canon:     canonBin,
+	}
+	snap, err := Prepare(t.Context(), req)
+	if err != nil {
+		t.Fatalf("got err=%v, want nil", err)
+	}
+	if got := rulesCalls.Load(); got != 1 {
+		t.Fatalf("got rules calls=%d, want 1", got)
+	}
+	wantR1Hash := digest([]byte(`[{"id":"rule-alpha","revision":1,"scope":"product","topic":"topic-a","text":"r1 alpha <rule>","owner":"Almir","overrides":null},{"id":"rule-beta","revision":2,"scope":"repo","topic":"topic-b","text":"r1 beta rule","owner":"Team","overrides":{"from":"rule-old"}}]`))
+	k1 := filepath.Join(root1, ".kogen", "local", "knowledge")
+	for _, phase := range []string{"shape.md", "build.md", "review.md"} {
+		body := file(t, filepath.Join(k1, phase))
+		rIdx := strings.Index(body, "## Studio rules")
+		cIdx := strings.Index(body, "## Canon guidance")
+		if rIdx < 0 || cIdx <= rIdx {
+			t.Fatalf("%s: got rIdx=%d cIdx=%d, want Studio rules before Canon guidance:\n%s", phase, rIdx, cIdx, body)
+		}
+		if !strings.Contains(body[rIdx:cIdx], "advisory") {
+			t.Fatalf("%s: missing advisory note:\n%s", phase, body)
+		}
+		aIdx := strings.Index(body, "rule-alpha")
+		bIdx := strings.Index(body, "rule-beta")
+		if aIdx <= rIdx || bIdx <= aIdx {
+			t.Fatalf("%s: rules out of order:\n%s", phase, body)
+		}
+	}
+	manifest1 := file(t, filepath.Join(k1, "manifest.json"))
+	var m1 record
+	if err := json.Unmarshal([]byte(manifest1), &m1); err != nil {
+		t.Fatal(err)
+	}
+	if m1.Repo != "kogen-coordinator" || m1.Rules != wantR1Hash {
+		t.Fatalf("got repo=%q rules=%q, want repo=kogen-coordinator rules=%q", m1.Repo, m1.Rules, wantR1Hash)
+	}
+
+	rulesCalls.Store(0)
+	flipped.Store(true)
+	req.Resume = true
+	req.ExpectedDigest = snap.Digest
+	rsnap, err := Prepare(t.Context(), req)
+	if err != nil || rsnap != snap {
+		t.Fatalf("got resume=(%v, %v), want (%v, nil)", rsnap, err, snap)
+	}
+	if got := rulesCalls.Load(); got != 0 {
+		t.Fatalf("got resume rules calls=%d, want 0", got)
+	}
+	if got := file(t, filepath.Join(k1, "manifest.json")); got != manifest1 {
+		t.Fatalf("manifest changed on resume")
+	}
+
+	changed := req
+	changed.Repo = "other-repo"
+	if _, err := Prepare(t.Context(), changed); err == nil {
+		t.Fatal("got nil error for changed Repo on Resume")
+	}
+	omitted := req
+	omitted.Repo = ""
+	if _, err := Prepare(t.Context(), omitted); err == nil {
+		t.Fatal("got nil error for omitted Repo on Resume")
+	}
+	tamperedPath := filepath.Join(k1, "build.md")
+	if err := os.Chmod(tamperedPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tamperedPath, []byte("tampered"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Prepare(t.Context(), req); err == nil {
+		t.Fatal("got nil error for tampered build.md on Resume")
+	}
+
+	rulesCalls.Store(0)
+	fresh := Request{
+		Root:      root2,
+		RunID:     "rules-2",
+		Task:      "pin studio rules",
+		Workspace: "ws",
+		Product:   "kogen",
+		Repo:      "kogen-coordinator",
+		Server:    srv.URL,
+		Token:     token,
+		Canon:     canonBin,
+	}
+	if _, err := Prepare(t.Context(), fresh); err != nil {
+		t.Fatalf("got fresh err=%v, want nil", err)
+	}
+	if got := rulesCalls.Load(); got != 1 {
+		t.Fatalf("got fresh rules calls=%d, want 1", got)
+	}
+	k2 := filepath.Join(root2, ".kogen", "local", "knowledge")
+	if body := file(t, filepath.Join(k2, "build.md")); !strings.Contains(body, "r2 updated rule") || strings.Contains(body, "r1 alpha") {
+		t.Fatalf("fresh build.md did not pin r2:\n%s", body)
+	}
+}
+
+func TestStudioRulesEmptyAndOmittedRepo(t *testing.T) {
+	root1 := setup(t)
+	root2 := setup(t)
+	var rulesCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var call struct {
+			Params struct {
+				Name      string
+				Arguments object
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&call) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		switch call.Params.Name + " " + fmt.Sprint(call.Params.Arguments["action"]) {
+		case "studio_products show":
+			_, _ = fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"result":{"product":{"id":"kogen"}}}}}`)
+		case "studio_workflow rules":
+			rulesCalls.Add(1)
+			_, _ = fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"result":{"product":"kogen","repo":"kogen-coordinator","rules":[]}}}}`)
+		default:
+			w.WriteHeader(400)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	snap, err := Prepare(t.Context(), Request{
+		Root:      root1,
+		RunID:     "empty-1",
+		Task:      "empty rules",
+		Workspace: "ws",
+		Product:   "kogen",
+		Repo:      "kogen-coordinator",
+		Server:    srv.URL,
+		Token:     token,
+	})
+	if err != nil {
+		t.Fatalf("got err=%v, want nil", err)
+	}
+	wantEmpty := digest([]byte("[]"))
+	k1 := filepath.Join(root1, ".kogen", "local", "knowledge")
+	var m record
+	if err := json.Unmarshal([]byte(file(t, filepath.Join(k1, "manifest.json"))), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Repo != "kogen-coordinator" || m.Rules != wantEmpty {
+		t.Fatalf("got repo=%q rules=%q, want repo=kogen-coordinator rules=%q", m.Repo, m.Rules, wantEmpty)
+	}
+	for _, phase := range []string{"shape.md", "build.md", "review.md"} {
+		if strings.Contains(file(t, filepath.Join(k1, phase)), "## Studio rules") {
+			t.Fatalf("%s unexpectedly contained ## Studio rules", phase)
+		}
+	}
+	if _, err := Prepare(t.Context(), Request{
+		Root:           root1,
+		RunID:          "empty-1",
+		Task:           "empty rules",
+		Workspace:      "ws",
+		Product:        "kogen",
+		Repo:           "kogen-coordinator",
+		Server:         srv.URL,
+		Token:          token,
+		Resume:         true,
+		ExpectedDigest: snap.Digest,
+	}); err != nil {
+		t.Fatalf("empty rules resume failed: %v", err)
+	}
+
+	rulesCalls.Store(0)
+	if _, err := Prepare(t.Context(), Request{
+		Root:      root2,
+		RunID:     "omit-1",
+		Task:      "omitted repo",
+		Workspace: "ws",
+		Product:   "kogen",
+		Server:    srv.URL,
+		Token:     token,
+	}); err != nil {
+		t.Fatalf("got err=%v, want nil", err)
+	}
+	if got := rulesCalls.Load(); got != 0 {
+		t.Fatalf("got omitted rules calls=%d, want 0", got)
+	}
+	manifest2 := file(t, filepath.Join(root2, ".kogen", "local", "knowledge", "manifest.json"))
+	if strings.Contains(manifest2, `"repo"`) || strings.Contains(manifest2, `"rules_sha256"`) {
+		t.Fatalf("omitted Repo manifest contained repo/rules_sha256: %s", manifest2)
+	}
+}
+
+func TestStudioRulesRefusals(t *testing.T) {
+	cases := []struct {
+		name     string
+		repo     string
+		noStudio bool
+		raw      string
+		trailing bool
+		wantErr  string
+	}{
+		{name: "missing studio", repo: "kogen-coordinator", noStudio: true, wantErr: "Studio workspace and product required"},
+		{name: "traversal repo", repo: "../bad"},
+		{name: "space repo", repo: "bad repo"},
+		{name: "control repo", repo: "bad\x01repo"},
+		{name: "trailing jsonrpc", repo: "kogen-coordinator", raw: `{"product":"kogen","repo":"kogen-coordinator","rules":[]}`, trailing: true},
+		{name: "duplicate top key", repo: "kogen-coordinator", raw: `{"product":"kogen","product":"kogen","repo":"kogen-coordinator","rules":[]}`},
+		{name: "duplicate rule key", repo: "kogen-coordinator", raw: `{"product":"kogen","repo":"kogen-coordinator","rules":[{"id":"r1","id":"r1","revision":1,"scope":"repo","topic":"t1","owner":"o","text":"x","overrides":null}]}`},
+		{name: "wrong product", repo: "kogen-coordinator", raw: `{"product":"other","repo":"kogen-coordinator","rules":[]}`},
+		{name: "wrong repo", repo: "kogen-coordinator", raw: `{"product":"kogen","repo":"other","rules":[]}`},
+		{name: "null rules", repo: "kogen-coordinator", raw: `{"product":"kogen","repo":"kogen-coordinator","rules":null}`},
+		{name: "empty id", repo: "kogen-coordinator", raw: `{"product":"kogen","repo":"kogen-coordinator","rules":[{"id":"","revision":1,"scope":"repo","topic":"t1","owner":"o","text":"x","overrides":null}]}`},
+		{name: "null revision", repo: "kogen-coordinator", raw: `{"product":"kogen","repo":"kogen-coordinator","rules":[{"id":"r1","revision":null,"scope":"repo","topic":"t1","owner":"o","text":"x","overrides":null}]}`},
+		{name: "missing overrides", repo: "kogen-coordinator", raw: `{"product":"kogen","repo":"kogen-coordinator","rules":[{"id":"r1","revision":1,"scope":"repo","topic":"t1","owner":"o","text":"x"}]}`},
+		{name: "duplicate id", repo: "kogen-coordinator", raw: `{"product":"kogen","repo":"kogen-coordinator","rules":[{"id":"r1","revision":1,"scope":"repo","topic":"t1","owner":"o","text":"x","overrides":null},{"id":"r1","revision":2,"scope":"repo","topic":"t2","owner":"o","text":"y","overrides":null}]}`},
+		{name: "duplicate topic", repo: "kogen-coordinator", raw: `{"product":"kogen","repo":"kogen-coordinator","rules":[{"id":"r1","revision":1,"scope":"repo","topic":"t1","owner":"o","text":"x","overrides":null},{"id":"r2","revision":2,"scope":"repo","topic":"t1","owner":"o","text":"y","overrides":null}]}`},
+		{name: "token leak", repo: "kogen-coordinator", raw: `{"product":"kogen","repo":"kogen-coordinator","rules":[{"id":"r1","revision":1,"scope":"repo","topic":"t1","owner":"o","text":"` + token + `","overrides":null}]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := setup(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var call struct {
+					Params struct {
+						Name      string
+						Arguments object
+					}
+				}
+				if json.NewDecoder(r.Body).Decode(&call) != nil {
+					w.WriteHeader(400)
+					return
+				}
+				switch call.Params.Name + " " + fmt.Sprint(call.Params.Arguments["action"]) {
+				case "studio_products show":
+					_, _ = fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"result":{"product":{"id":"kogen"}}}}}`)
+				case "studio_workflow rules":
+					body := `{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"result":` + tc.raw + `}}}`
+					if tc.trailing {
+						body += `{}`
+					}
+					_, _ = fmt.Fprint(w, body)
+				default:
+					w.WriteHeader(400)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			req := Request{
+				Root:      root,
+				RunID:     "ref-1",
+				Task:      "refusal test",
+				Workspace: "ws",
+				Product:   "kogen",
+				Repo:      tc.repo,
+				Server:    srv.URL,
+				Token:     token,
+			}
+			if tc.noStudio {
+				req.Workspace, req.Product, req.Server, req.Token = "", "", "", ""
+			}
+			_, err := Prepare(t.Context(), req)
+			if err == nil {
+				t.Fatalf("got nil error, want refusal")
+			}
+			if strings.Contains(err.Error(), token) {
+				t.Fatalf("error leaked token: %v", err)
+			}
+			if tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("got error %q, want substring %q", err.Error(), tc.wantErr)
+			}
+			if _, statErr := os.Lstat(filepath.Join(root, ".kogen", "local", "knowledge")); !os.IsNotExist(statErr) {
+				t.Fatal("published partial knowledge after refusal")
+			}
+		})
 	}
 }

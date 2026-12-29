@@ -14,14 +14,15 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type Request struct {
-	Root, RunID, Task, Workspace, Product, Server, Canon, ExpectedDigest, QueueItem string
-	Token                                                                           string `json:"-"`
-	Decisions                                                                       []Pin
-	Assets                                                                          []Asset
-	Resume                                                                          bool
+	Root, RunID, Task, Workspace, Product, Repo, Server, Canon, ExpectedDigest, QueueItem string
+	Token                                                                                 string `json:"-"`
+	Decisions                                                                             []Pin
+	Assets                                                                                []Asset
+	Resume                                                                                bool
 }
 
 type Snapshot struct {
@@ -33,12 +34,14 @@ type record struct {
 	RunID     string            `json:"run_id"`
 	Workspace string            `json:"workspace,omitempty"`
 	Product   string            `json:"product,omitempty"`
+	Repo      string            `json:"repo,omitempty"`
 	Endpoint  string            `json:"endpoint_sha256,omitempty"`
 	QueueItem string            `json:"queue_item,omitempty"`
 	Task      string            `json:"task_sha256"`
 	Decisions []Pin             `json:"decisions,omitempty"`
 	Assets    []Asset           `json:"assets,omitempty"`
 	Sources   string            `json:"sources_sha256"`
+	Rules     string            `json:"rules_sha256,omitempty"`
 	Canon     string            `json:"canon_sha256,omitempty"`
 	Files     map[string]string `json:"files"`
 }
@@ -46,6 +49,17 @@ type record struct {
 func digest(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
 func component(s string) bool {
 	return filepath.IsLocal(s) && s != "." && s == filepath.Base(s) && !strings.ContainsAny(s, "\\\n\r\x00")
+}
+func validRepo(s string) bool {
+	if !component(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r Request) checkLocal(ctx context.Context) (string, error) {
@@ -75,7 +89,7 @@ func (r Request) checkLocal(ctx context.Context) (string, error) {
 }
 
 func (r Request) render(ctx context.Context) (record, map[string][]byte, error) {
-	m := record{Version: 1, RunID: r.RunID, Workspace: r.Workspace, Product: r.Product, QueueItem: r.QueueItem, Task: digest([]byte(r.Task)), Decisions: r.Decisions, Assets: r.Assets, Files: map[string]string{}}
+	m := record{Version: 1, RunID: r.RunID, Workspace: r.Workspace, Product: r.Product, Repo: r.Repo, QueueItem: r.QueueItem, Task: digest([]byte(r.Task)), Decisions: r.Decisions, Assets: r.Assets, Files: map[string]string{}}
 	if r.Product != "" {
 		m.Endpoint = digest([]byte(r.Server))
 	}
@@ -113,6 +127,19 @@ func (r Request) render(ctx context.Context) (record, map[string][]byte, error) 
 	if r.Resume {
 		return m, files, nil
 	}
+	var rulesText string
+	if r.Repo != "" {
+		rules, err := r.rules(ctx)
+		if err != nil {
+			return m, nil, err
+		}
+		hash, err := rulesHash(rules)
+		if err != nil {
+			return m, nil, err
+		}
+		m.Rules = hash
+		rulesText = formatStudioRules(rules)
+	}
 	phases := map[string]string{}
 	if r.Canon != "" {
 		bin, err := exec.LookPath(r.Canon)
@@ -130,7 +157,7 @@ func (r Request) render(ctx context.Context) (record, map[string][]byte, error) 
 		}
 	}
 	for _, phase := range []string{"shape", "build", "review"} {
-		files[filepath.Join("knowledge", phase+".md")] = []byte(body.String() + phases[phase])
+		files[filepath.Join("knowledge", phase+".md")] = []byte(body.String() + rulesText + phases[phase])
 	}
 	for path, b := range files {
 		m.Files[path] = digest(b)
@@ -220,7 +247,7 @@ func Prepare(ctx context.Context, r Request) (Snapshot, error) {
 		return Snapshot{}, errors.New("resume requires the original knowledge digest")
 	}
 	if r.Product == "" && r.Workspace == "" {
-		if r.QueueItem != "" || len(r.Decisions) > 0 || len(r.Assets) > 0 || r.Server != "" || r.Token != "" {
+		if r.Repo != "" || r.QueueItem != "" || len(r.Decisions) > 0 || len(r.Assets) > 0 || r.Server != "" || r.Token != "" {
 			return Snapshot{}, errors.New("Studio workspace and product required")
 		}
 		if r.Canon == "" && !r.Resume && r.ExpectedDigest == "" {
@@ -229,6 +256,9 @@ func Prepare(ctx context.Context, r Request) (Snapshot, error) {
 	} else {
 		if r.Product == "" || r.Workspace == "" || strings.TrimSpace(r.Token) == "" {
 			return Snapshot{}, errors.New("Studio workspace, product and authentication required")
+		}
+		if r.Repo != "" && !validRepo(r.Repo) {
+			return Snapshot{}, errors.New("invalid Studio repo")
 		}
 		var err error
 		if r.Server, err = endpoint(r.Server); err != nil {
@@ -319,6 +349,12 @@ func verify(run, current, target string, r Request, want record) (Snapshot, erro
 	var stored record
 	if json.Unmarshal(b, &stored) != nil {
 		return Snapshot{}, errors.New("invalid knowledge manifest")
+	}
+	if r.Repo != "" {
+		if stored.Rules == "" {
+			return Snapshot{}, errors.New("knowledge manifest missing rules_sha256")
+		}
+		want.Rules = stored.Rules
 	}
 	want.Canon = stored.Canon
 	if sum, ok := stored.Files[baselinePath]; ok {
