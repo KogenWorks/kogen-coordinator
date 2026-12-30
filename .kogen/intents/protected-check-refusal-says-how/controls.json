@@ -1,0 +1,61 @@
+{
+  "correct": {
+    "files": {
+      "project/protected_edits.go": {
+        "patch": "--- a/project/protected_edits.go\n+++ b/project/protected_edits.go\n@@ -445,7 +445,7 @@ func configEditProblems(start *Config, data []byte, reason string) []string {\n \tfor _, old := range start.Checks {\n \t\tkept := slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.Name == old.Name && c.Run == old.Run })\n \t\tif !kept && !(mayRemoveChecks && reasonNames(reason, old.Name)) {\n-\t\t\tadd(\"check %s must keep its name and command\", old.Name)\n+\t\t\tadd(\"check %s must keep its name and command (unless the reason names %s and says remove, delete, retire, drop or replace)\", old.Name, old.Name)\n \t\t}\n \t}\n \tfor _, check := range cfg.Checks {\n@@ -473,7 +473,7 @@ func configEditProblems(start *Config, data []byte, reason string) []string {\n \t\tremoved := missingFrom(list.after, list.before)\n \t\tif !reasonNames(reason, list.key) {\n \t\t\tfor _, entry := range removed {\n-\t\t\t\tadd(\"commands.%s must keep %q\", list.key, entry)\n+\t\t\t\tadd(\"commands.%s must keep %q (unless the reason names %s)\", list.key, entry, list.key)\n \t\t\t}\n \t\t}\n \t\tfor _, command := range missingFrom(list.before, list.after) {\n@@ -485,7 +485,7 @@ func configEditProblems(start *Config, data []byte, reason string) []string {\n \t}\n \tif !reasonNames(reason, \"protect\") {\n \t\tfor _, entry := range missingFrom(cfg.Protect, start.Protect) {\n-\t\t\tadd(\"protect must keep %q\", entry)\n+\t\t\tadd(\"protect must keep %q (unless the reason names protect)\", entry)\n \t\t}\n \t}\n \treturn problems\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "check refusal omits guidance",
+      "scenario": "Changed check command refusal explains how to allow it",
+      "step": "And protected-check-refusal-says-how: that refusal explains that the reason must name \"go-test\" and use \"remove\", \"delete\", \"retire\", \"drop\" or \"replace\"",
+      "files": {
+        "project/protected_edits.go": {
+          "patch": "--- a/project/protected_edits.go\n+++ b/project/protected_edits.go\n@@ -445,7 +445,7 @@ func configEditProblems(start *Config, data []byte, reason string) []string {\n \tfor _, old := range start.Checks {\n \t\tkept := slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.Name == old.Name && c.Run == old.Run })\n \t\tif !kept && !(mayRemoveChecks && reasonNames(reason, old.Name)) {\n-\t\t\tadd(\"check %s must keep its name and command (unless the reason names %s and says remove, delete, retire, drop or replace)\", old.Name, old.Name)\n+\t\t\tadd(\"check %s must keep its name and command\", old.Name)\n \t\t}\n \t}\n \tfor _, check := range cfg.Checks {\n"
+        }
+      }
+    },
+    {
+      "name": "check refusal omits allowed verbs",
+      "scenario": "Changed check command refusal explains how to allow it",
+      "step": "And protected-check-refusal-says-how: that refusal explains that the reason must name \"go-test\" and use \"remove\", \"delete\", \"retire\", \"drop\" or \"replace\"",
+      "files": {
+        "project/protected_edits.go": {
+          "patch": "--- a/project/protected_edits.go\n+++ b/project/protected_edits.go\n@@ -445,7 +445,7 @@ func configEditProblems(start *Config, data []byte, reason string) []string {\n \tfor _, old := range start.Checks {\n \t\tkept := slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.Name == old.Name && c.Run == old.Run })\n \t\tif !kept && !(mayRemoveChecks && reasonNames(reason, old.Name)) {\n-\t\t\tadd(\"check %s must keep its name and command (unless the reason names %s and says remove, delete, retire, drop or replace)\", old.Name, old.Name)\n+\t\t\tadd(\"check %s must keep its name and command (unless the reason names %s)\", old.Name, old.Name)\n \t\t}\n \t}\n \tfor _, check := range cfg.Checks {\n"
+        }
+      }
+    },
+    {
+      "name": "setup refusal omits word",
+      "scenario": "Removed setup, fix and protect refusals name their required word",
+      "step": "Then protected-check-refusal-says-how: the refusal for removed \"commands.setup\" explains that the reason must name \"setup\"",
+      "files": {
+        "project/protected_edits.go": {
+          "patch": "--- a/project/protected_edits.go\n+++ b/project/protected_edits.go\n@@ -473,7 +473,7 @@ func configEditProblems(start *Config, data []byte, reason string) []string {\n \t\tremoved := missingFrom(list.after, list.before)\n \t\tif !reasonNames(reason, list.key) {\n \t\t\tfor _, entry := range removed {\n-\t\t\t\tadd(\"commands.%s must keep %q (unless the reason names %s)\", list.key, entry, list.key)\n+\t\t\t\tadd(\"commands.%s must keep %q\", list.key, entry)\n \t\t\t}\n \t\t}\n \t\tfor _, command := range missingFrom(list.before, list.after) {\n"
+        }
+      }
+    },
+    {
+      "name": "protect refusal omits word",
+      "scenario": "Removed setup, fix and protect refusals name their required word",
+      "step": "And protected-check-refusal-says-how: the refusal for removed \"protect\" explains that the reason must name \"protect\"",
+      "files": {
+        "project/protected_edits.go": {
+          "patch": "--- a/project/protected_edits.go\n+++ b/project/protected_edits.go\n@@ -485,7 +485,7 @@ func configEditProblems(start *Config, data []byte, reason string) []string {\n \t}\n \tif !reasonNames(reason, \"protect\") {\n \t\tfor _, entry := range missingFrom(cfg.Protect, start.Protect) {\n-\t\t\tadd(\"protect must keep %q (unless the reason names protect)\", entry)\n+\t\t\tadd(\"protect must keep %q\", entry)\n \t\t}\n \t}\n \treturn problems\n"
+        }
+      }
+    },
+    {
+      "name": "replace reason allows weak check command",
+      "scenario": "Replacing a check command with a valid reason still rejects weak commands",
+      "step": "Then protected-check-refusal-says-how: the integrity check refuses the change mentioning \"does nothing\"",
+      "files": {
+        "project/protected_edits.go": {
+          "patch": "--- a/project/protected_edits.go\n+++ b/project/protected_edits.go\n@@ -461,6 +461,9 @@ func configEditProblems(start *Config, data []byte, reason string) []string {\n \t\t\tif command.before != \"\" {\n \t\t\t\treplaced = []string{command.before}\n \t\t\t}\n+\t\t\tif mayRemoveChecks && reasonNames(reason, check.Name) {\n+\t\t\t\tcontinue\n+\t\t\t}\n \t\t\tfor _, problem := range commandProblems(command.after, replaced) {\n \t\t\t\tadd(\"check %s: %s\", check.Name, problem)\n \t\t\t}\n"
+        }
+      }
+    }
+  ]
+}

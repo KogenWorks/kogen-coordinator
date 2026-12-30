@@ -149,6 +149,13 @@ func TestProtectedEditsParsingAndValidation(t *testing.T) {
 			t.Fatalf("got %q, want 3 problems", problems)
 		}
 	})
+
+	t.Run("config declaration naming a check without a verb is accepted", func(t *testing.T) {
+		edits, problems := validate(t, declare(ConfigPath, "update go-test to add a time guard"))
+		if problems != nil || len(edits) != 1 || edits[0].Path != ConfigPath {
+			t.Fatalf("got %+v and problems %q, want single accepted edit for %s", edits, problems, ConfigPath)
+		}
+	})
 }
 
 type protectedCase struct {
@@ -278,19 +285,23 @@ func TestCheckProtectedEditsIntegrity(t *testing.T) {
 		config("no checks", changed(guardedConfig[strings.Index(guardedConfig, "  checks:"):strings.Index(guardedConfig, "  acceptance:")], "  checks: []\n"), "remove lint and script", "must not be empty"),
 		config("features variable", changed("$KOGEN_ACCEPTANCE_FEATURES", "all"), "x", "KOGEN_ACCEPTANCE_FEATURES"),
 		config("report variable", changed("${KOGEN_ACCEPTANCE_REPORT}", "none"), "x", "KOGEN_ACCEPTANCE_REPORT"),
-		config("check renamed unnamed", changed("name: script", "name: verify"), "replace it", "check script must keep"),
+		config("check renamed unnamed", changed("name: script", "name: verify"), "replace it", "check script must keep its name and command (to allow this, the reason must name script and include remove, delete, retire, drop or replace)"),
 		config("check renamed by name", changed("name: script", "name: verify"), "Replace script"),
-		config("name inside a longer word", changed("name: script", "name: verify"), "remove script-runner", "check script must keep"),
-		config("check changed by name without a verb", changed("'./tools/verify'", "'./tools/verify all'"), "script", "check script must keep"),
+		config("name inside a longer word", changed("name: script", "name: verify"), "remove script-runner", "check script must keep its name and command (to allow this, the reason must name script and include remove, delete, retire, drop or replace)"),
+		config("check changed by name without a verb", changed("'./tools/verify'", "'./tools/verify all'"), "script", "check script must keep its name and command (to allow this, the reason must name script and include remove, delete, retire, drop or replace)"),
+		config("check replaced with valid command", changed("'./tools/verify'", "'timeout 600 ./tools/verify'"), "replace script"),
+		config("check replaced with noop", changed("'./tools/verify'", "'true'"), "replace script", "does nothing"),
+		config("check replaced with swallow", changed("'./tools/verify'", "'./tools/verify || true'"), "replace script", "swallows errors"),
+		config("check replaced with skip", changed("'./tools/verify'", "'./tools/verify -skip TestSlow'"), "replace script", "skips work"),
 		config("every guarded flag dropped", changed("lint --strict --warnings-as-errors --max-warnings=0 -Werror -D warnings --check --check-formatted --frozen --locked", "lint --strict-markers -Werror=unused --frozen-lockfile"), "replace lint",
 			"--strict", "--warnings-as-errors", "--max-warnings", "-Werror", "-D warnings", "--check", "--check-formatted", "flag --frozen", "--locked"),
 		config("guarded flags kept", changed("lint --strict", "lint -v --strict"), "replace lint"),
 		config("setup flag dropped", changed("npm ci --frozen-lockfile", "npm install"), "change setup", "--frozen-lockfile"),
 		config("setup replaced by another tool", changed("npm ci --frozen-lockfile", "pnpm install"), "change setup"),
 		config("setup removed", changed("\n    - 'npm ci --frozen-lockfile'", " []"), "remove setup"),
-		config("setup unnamed", changed("\n    - 'npm ci --frozen-lockfile'", " []"), "x", "commands.setup must keep"),
-		config("fix unnamed", changed("gofmt -w .", "goimports -w ."), "x", "commands.fix must keep"),
-		config("protect unnamed", changed("guard/**", "other/**"), "x", "protect must keep"),
+		config("setup unnamed", changed("\n    - 'npm ci --frozen-lockfile'", " []"), "x", `commands.setup must keep "npm ci --frozen-lockfile" (to allow this, the reason must name setup)`),
+		config("fix unnamed", changed("gofmt -w .", "goimports -w ."), "x", `commands.fix must keep "gofmt -w ." (to allow this, the reason must name fix)`),
+		config("protect unnamed", changed("guard/**", "other/**"), "x", `protect must keep "guard/**" (to allow this, the reason must name protect)`),
 		config("protect named", changed("guard/**", "other/**"), "narrow protect"),
 		config("affected added", changed("      run: './tools/verify'\n", "      run: './tools/verify'\n      affected: './tools/verify changed'\n"), "x"),
 		config("affected does nothing", changed("      run: './tools/verify'\n", "      run: './tools/verify'\n      affected: 'true'\n"), "script", "does nothing"),

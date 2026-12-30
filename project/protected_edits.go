@@ -445,7 +445,7 @@ func configEditProblems(start *Config, data []byte, reason string) []string {
 	for _, old := range start.Checks {
 		kept := slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.Name == old.Name && c.Run == old.Run })
 		if !kept && !(mayRemoveChecks && reasonNames(reason, old.Name)) {
-			add("check %s must keep its name and command", old.Name)
+			add("check %s must keep its name and command (to allow this, the reason must name %s and include remove, delete, retire, drop or replace)", old.Name, old.Name)
 		}
 	}
 	for _, check := range cfg.Checks {
@@ -473,7 +473,7 @@ func configEditProblems(start *Config, data []byte, reason string) []string {
 		removed := missingFrom(list.after, list.before)
 		if !reasonNames(reason, list.key) {
 			for _, entry := range removed {
-				add("commands.%s must keep %q", list.key, entry)
+				add("commands.%s must keep %q (to allow this, the reason must name %s)", list.key, entry, list.key)
 			}
 		}
 		for _, command := range missingFrom(list.before, list.after) {
@@ -485,7 +485,7 @@ func configEditProblems(start *Config, data []byte, reason string) []string {
 	}
 	if !reasonNames(reason, "protect") {
 		for _, entry := range missingFrom(cfg.Protect, start.Protect) {
-			add("protect must keep %q", entry)
+			add("protect must keep %q (to allow this, the reason must name protect)", entry)
 		}
 	}
 	return problems
