@@ -695,3 +695,24 @@ func noErr(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+func TestCommitPathsLeavesOutRunFilesInAPassedFolder(t *testing.T) {
+	for _, tc := range runIgnoreCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.write(t, ".kogen/runs/old/log", "before\n")
+			f.git(t, "add", ".")
+			f.git(t, "commit", "-qm", "tracked run file")
+			f.ignoreRuns(t, tc.ignored)
+			f.write(t, ".kogen/runs/old/log", "after\n")
+			f.write(t, ".kogen/runs/new/log", "new\n")
+			f.write(t, ".kogen/project.yaml", "version: 1\n")
+			s, _ := f.session()
+			if _, err := f.CommitPaths(s, "Set up Kogen", []string{".kogen"}, true); err != nil {
+				t.Fatal(err)
+			}
+			equal(t, "files", f.git(t, "show", "--name-only", "--format=", "HEAD"), ".kogen/project.yaml\n")
+			equal(t, "staged", f.git(t, "diff", "--cached", "--name-only"), "")
+		})
+	}
+}

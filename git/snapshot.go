@@ -21,9 +21,13 @@ import (
 	"github.com/KogenAI/kogen-loop/sys"
 )
 
+const RunsDir = ".kogen/runs/"
+
+const excludeRuns = ":(exclude,literal)" + RunsDir
+
 // Tree returns the id of the candidate (VER-10): every tracked file and every untracked
 // file not ignored, with content and mode, except the excluded paths (other uncommitted
-// Intents' folders). It is built in a private index seeded from start's tree, so the
+// Intents' folders). RunsDir keeps what start holds. It is built in a private index seeded from start's tree, so the
 // user's index is untouched and nothing staged before the Build slips in (GIT-4).
 func (r *Repo) Tree(start string, excluded []string) (string, error) {
 	if err := checkRev(start); err != nil {
@@ -40,6 +44,9 @@ func (r *Repo) Tree(start string, excluded []string) (string, error) {
 		add = append(add, ":(exclude,literal)"+p)
 	}
 	if _, err := r.ok(env, add...); err != nil {
+		return "", err
+	}
+	if _, err := r.ok(env, "reset", "-q", start, "--", ":(literal)"+RunsDir); err != nil {
 		return "", err
 	}
 	return r.okTrim(env, "write-tree")
@@ -699,8 +706,10 @@ func (m *Materialized) Mutations() ([]string, error) {
 			changed = append(changed, p)
 		}
 	}
-	return unique(changed), nil
+	return slices.DeleteFunc(unique(changed), isRunArtifact), nil
 }
+
+func isRunArtifact(path string) bool { return strings.HasPrefix(path, RunsDir) }
 
 // unique removes later duplicates, keeping the first occurrence's order.
 func unique(paths []string) []string {

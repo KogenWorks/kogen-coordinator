@@ -442,3 +442,72 @@ func TestMaterializeOnBaseKeepsTheBranchAtTheBase(t *testing.T) {
 		t.Fatal("Materialize commit has a parent")
 	}
 }
+
+var runIgnoreCases = []struct {
+	name    string
+	ignored bool
+}{{"visible", false}, {"ignored", true}}
+
+func (f *fixture) ignoreRuns(t *testing.T, ignored bool) {
+	t.Helper()
+	if ignored {
+		f.write(t, ".git/info/exclude", ".kogen/runs/\n")
+	}
+}
+
+func TestTreeAndCommitLeaveOutRunFiles(t *testing.T) {
+	for _, tc := range runIgnoreCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.ignoreRuns(t, tc.ignored)
+			start := f.Head()
+			f.write(t, ".kogen/runs/one/log", "run\n")
+			f.write(t, ".kogen/runs-notes.txt", "kept\n")
+			f.write(t, "nested/.kogen/runs/log", "kept\n")
+			tree := must(f.Tree(start, nil))
+			want := []string{".kogen/runs-notes.txt", "nested/.kogen/runs/log"}
+			sameSet(t, "tree", must(f.Changed(start, tree)), want)
+			s, _ := f.session()
+			head := must(f.Commit(s, CommitSpec{Tree: tree, Start: start, Title: "Add notes", Slug: "add-notes",
+				MessageFile: filepath.Join(t.TempDir(), "message.txt")}))
+			sameSet(t, "commit", must(f.Changed(start, head)), want)
+		})
+	}
+}
+
+func TestTreeKeepsTheStartingCopyOfATrackedRunFile(t *testing.T) {
+	for _, tc := range runIgnoreCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.write(t, ".kogen/runs/old/log", "before\n")
+			f.git(t, "add", ".")
+			f.git(t, "commit", "-qm", "tracked run file")
+			f.ignoreRuns(t, tc.ignored)
+			start := f.Head()
+			f.write(t, ".kogen/runs/old/log", "after\n")
+			equal(t, "modified", must(f.Tree(start, nil)), must(f.Resolve(start+"^{tree}")))
+			if err := os.Remove(filepath.Join(f.Dir, ".kogen/runs/old/log")); err != nil {
+				t.Fatal(err)
+			}
+			equal(t, "deleted", must(f.Tree(start, nil)), must(f.Resolve(start+"^{tree}")))
+		})
+	}
+}
+
+func TestMutationsDoNotReportRunFiles(t *testing.T) {
+	f := newFixture(t)
+	f.write(t, ".kogen/runs/old/log", "before\n")
+	f.git(t, "add", ".")
+	f.git(t, "commit", "-qm", "tracked run file")
+	m := must(f.Materialize(must(f.Resolve("HEAD^{tree}")), filepath.Join(t.TempDir(), "copy")))
+	for rel, content := range map[string]string{".kogen/runs/old/log": "after\n", ".kogen/runs/new/log": "new\n", ".kogen/runs-notes.txt": "kept\n"} {
+		path := filepath.Join(m.Dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertMutations(t, m, ".kogen/runs-notes.txt")
+}

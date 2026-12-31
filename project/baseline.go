@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/KogenAI/kogen-coordinator/durable"
+	kgit "github.com/KogenAI/kogen-coordinator/git"
 )
 
 // Baseline is the acceptance baseline (VER-1, AUT-2) in card order: the Intent's `intent.md` and
@@ -92,7 +93,7 @@ func Baseline(root, slug string, cfg *Config) ([]string, error) {
 }
 
 // Protected lists the files matching `protect` (paths, folders or globs) among the tracked and the
-// not-ignored untracked files, sorted and without duplicates.
+// not-ignored untracked files, sorted and without duplicates. Files in git.RunsDir are never listed.
 func Protected(root string, cfg *Config) ([]string, error) {
 	cfg.ProtectDiagnostics = nil
 	if len(cfg.Protect) == 0 {
@@ -104,7 +105,7 @@ func Protected(root string, cfg *Config) ([]string, error) {
 	}
 	var files []string
 	for _, f := range strings.Split(out, "\x00") {
-		if f != "" {
+		if f != "" && !strings.HasPrefix(f, kgit.RunsDir) {
 			files = append(files, f)
 		}
 	}

@@ -340,7 +340,7 @@ func tailLines(output string, n int) string {
 }
 
 // CommitPaths is a plain `git commit` of exactly these paths with the subject as message;
-// other staged or unstaged changes stay out (SET-3). On failure the paths are unstaged
+// other staged or unstaged changes and everything in RunsDir stay out (SET-3). On failure the paths are unstaged
 // again (`rm --cached` when the repository had no commit) and the error is
 // environment/commit_failed (exit 3). It returns the first 8 characters of the new HEAD.
 func (r *Repo) CommitPaths(s *sys.Session, subject string, paths []string, hadHead bool) (string, error) {
@@ -348,6 +348,9 @@ func (r *Repo) CommitPaths(s *sys.Session, subject string, paths []string, hadHe
 		return "", errors.New("git: read-only repository cannot commit")
 	}
 	if _, err := r.ok(nil, append([]string{"add", "--"}, paths...)...); err != nil {
+		return "", err
+	}
+	if _, err := r.ok(nil, "reset", "-q", "--", ":(literal)"+RunsDir); err != nil {
 		return "", err
 	}
 	msg := sys.TmpPath("kogen-init-msg")
@@ -360,7 +363,7 @@ func (r *Repo) CommitPaths(s *sys.Session, subject string, paths []string, hadHe
 		quoted[i] = shellQuote(p)
 	}
 	bound := commitTimeout()
-	res, err := runHooked(s, UnsetPrefix()+"git commit -q -F "+shellQuote(msg)+" -- "+strings.Join(quoted, " "), r.Dir,
+	res, err := runHooked(s, UnsetPrefix()+"git commit -q -F "+shellQuote(msg)+" -- "+strings.Join(quoted, " ")+" "+shellQuote(excludeRuns), r.Dir,
 		sys.Options{KillGroupOnExit: true}, bound)
 	if err != nil {
 		return "", err

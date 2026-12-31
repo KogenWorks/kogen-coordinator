@@ -183,6 +183,7 @@ warning. Unsupported character classes, brace alternatives, leading negation and
 escapes are not expanded; supported anchored forms are `**/`, `**`, `*`, and `?`, as well
 as literal paths and trailing-slash folders. Exact existing literal bracket or brace files
 are exempt from that syntax lint. Warnings identify entries matching no existing tracked or
-untracked-not-ignored file. `project.Protected` refreshes the findings on its Config;
+untracked-not-ignored file. Files in the root `.kogen/runs/` folder are never part of the
+baseline, a candidate tree, a commit or the reported mutations. `project.Protected` refreshes the findings on its Config;
 `project.ParseConfig` does not consult Git or the filesystem. Findings do not change protection
 membership or reject the configuration.
