@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -17,8 +16,6 @@ import (
 func CommitMessage(title, slug string) string { return title + "\n\nKogen-Intent: " + slug + "\n" }
 
 var closesLine = regexp.MustCompile(`^Closes: ([A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[1-9][0-9]*)$`)
-
-func intentPath(slug string) string { return ".kogen/intents/" + slug + "/intent.md" }
 
 func closedIssue(intent string) string {
 	lines := strings.Split(intent, "\n")
@@ -53,6 +50,7 @@ type CommitSpec struct {
 	Tree        string // the reviewed candidate snapshot
 	Start       string // HEAD recorded when the Build started
 	Title, Slug string // the Intent's title and slug
+	Intent      string
 	// MessageFile is where the message is written for `git commit -F` (the run's
 	// commit-message.txt). Commit creates it private (0600, exclusively), replaces a regular
 	// leftover, refuses a symbolic link or other non-regular file before any Git command, and
@@ -84,7 +82,7 @@ func (r *Repo) Commit(s *sys.Session, spec CommitSpec) (string, error) {
 	if err := errors.Join(checkRev(spec.Tree), checkRev(spec.Start)); err != nil {
 		return "", err
 	}
-	if err := writeMessageFile(spec.MessageFile, func() string { return r.messageFromTree(spec) }); err != nil {
+	if err := writeMessageFile(spec.MessageFile, func() string { return messageClosing(spec.Title, spec.Slug, spec.Intent) }); err != nil {
 		return "", err
 	}
 	defer os.Remove(spec.MessageFile)
@@ -292,22 +290,12 @@ func (r *Repo) undoIfLanded(start, action string) {
 	}
 }
 
-func (r *Repo) messageFromTree(spec CommitSpec) string {
-	intent, _ := r.Show(spec.Tree, intentPath(spec.Slug))
-	return messageClosing(spec.Title, spec.Slug, intent)
-}
-
-func (r *Repo) messageFromFolder(title, slug string) string {
-	intent, _ := os.ReadFile(filepath.Join(r.Dir, intentPath(slug)))
-	return messageClosing(title, slug, string(intent))
-}
-
 // CheckCommitMsg runs the user's commit-msg hook (if any) on the message the Build would
 // commit, before any model time is spent (AUT-5). A rejecting hook is
 // environment/commit_rejected (exit 3) with the last 20 lines of its output.
 func (r *Repo) CheckCommitMsg(s *sys.Session, title, slug string) error {
 	msg := sys.TmpPath("kogen-commit-msg")
-	if err := os.WriteFile(msg, []byte(r.messageFromFolder(title, slug)), 0o600); err != nil {
+	if err := os.WriteFile(msg, []byte(CommitMessage(title, slug)), 0o600); err != nil {
 		return err
 	}
 	defer os.Remove(msg)
@@ -340,7 +328,7 @@ func tailLines(output string, n int) string {
 }
 
 // CommitPaths is a plain `git commit` of exactly these paths with the subject as message;
-// other staged or unstaged changes and everything in RunsDir stay out (SET-3). On failure the paths are unstaged
+// other staged or unstaged changes and everything in RunsDir and IntentsDir stay out (SET-3). On failure the paths are unstaged
 // again (`rm --cached` when the repository had no commit) and the error is
 // environment/commit_failed (exit 3). It returns the first 8 characters of the new HEAD.
 func (r *Repo) CommitPaths(s *sys.Session, subject string, paths []string, hadHead bool) (string, error) {
@@ -350,7 +338,7 @@ func (r *Repo) CommitPaths(s *sys.Session, subject string, paths []string, hadHe
 	if _, err := r.ok(nil, append([]string{"add", "--"}, paths...)...); err != nil {
 		return "", err
 	}
-	if _, err := r.ok(nil, "reset", "-q", "--", ":(literal)"+RunsDir); err != nil {
+	if _, err := r.ok(nil, "reset", "-q", "--", ":(literal)"+RunsDir, ":(literal)"+IntentsDir); err != nil {
 		return "", err
 	}
 	msg := sys.TmpPath("kogen-init-msg")
@@ -363,7 +351,7 @@ func (r *Repo) CommitPaths(s *sys.Session, subject string, paths []string, hadHe
 		quoted[i] = shellQuote(p)
 	}
 	bound := commitTimeout()
-	res, err := runHooked(s, UnsetPrefix()+"git commit -q -F "+shellQuote(msg)+" -- "+strings.Join(quoted, " ")+" "+shellQuote(excludeRuns), r.Dir,
+	res, err := runHooked(s, UnsetPrefix()+"git commit -q -F "+shellQuote(msg)+" -- "+strings.Join(quoted, " ")+" "+shellQuote(excludeRuns)+" "+shellQuote(excludeIntents), r.Dir,
 		sys.Options{KillGroupOnExit: true}, bound)
 	if err != nil {
 		return "", err

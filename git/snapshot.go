@@ -22,8 +22,10 @@ import (
 )
 
 const RunsDir = ".kogen/runs/"
+const IntentsDir = ".kogen/intents/"
 
 const excludeRuns = ":(exclude,literal)" + RunsDir
+const excludeIntents = ":(exclude,literal)" + IntentsDir
 
 // Tree returns the id of the candidate (VER-10): every tracked file and every untracked
 // file not ignored, with content and mode, except the excluded paths (other uncommitted
