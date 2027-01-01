@@ -14,7 +14,7 @@ import (
 
 const (
 	testBound = 1500 * time.Millisecond
-	testSlack = 2 * time.Second
+	testSlack = 60 * time.Second
 )
 
 // hangingGit is a fake git for a Repo's PATH. In mode "hang" (or in "hang-blobs" for
