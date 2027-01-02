@@ -23,17 +23,6 @@ func routeCredentialFixture(name string) string {
 			"client_id":     "oaiapp_fixture",
 		})
 		return string(b)
-	case "supergrok":
-		b, _ := json.Marshal(map[string]any{
-			"provider":      "supergrok",
-			"api_key":       "fixture",
-			"access_token":  "fixture-access",
-			"refresh_token": "fixture-refresh",
-			"expires_at":    9999999999,
-			"client_id":     "fixture-client",
-			"referrer":      "kogen",
-		})
-		return string(b)
 	default:
 		b, _ := json.Marshal(map[string]any{
 			"provider": name,
@@ -92,16 +81,6 @@ func TestLoadConfigRuntimeRouteSelection(t *testing.T) {
 			wantProg:  "kogen: no lineup file; using chatgpt (only saved login)\n",
 		},
 		{
-			name:   "only opencode-go maps build effort to default",
-			logins: []string{"opencode-go"},
-			wantRoles: map[string]Role{
-				"shape":  {Provider: "opencode-go", Model: "kimi-k3", Effort: "high"},
-				"build":  {Provider: "opencode-go", Model: "kimi-k3", Effort: "default"},
-				"review": {Provider: "opencode-go", Model: "kimi-k3", Effort: "high"},
-			},
-			wantProg: "kogen: no lineup file; using opencode-go (only saved login)\n",
-		},
-		{
 			name:   "multiple saved routes picks first in catalog order",
 			logins: []string{"claude-code", "anthropic"},
 			wantRoles: map[string]Role{
@@ -156,8 +135,8 @@ func TestLoadConfigRuntimeRouteSelection(t *testing.T) {
 			wantProg: "kogen: no lineup file; using antigravity (KOGEN_INIT_ROUTE)\n",
 		},
 		{
-			name:    "openai-compatible login is skipped",
-			logins:  []string{"openai-compatible"},
+			name:    "removed provider logins are skipped",
+			logins:  []string{"supergrok", "opencode-go", "openai-compatible"},
 			withAgy: true,
 			wantRoles: map[string]Role{
 				"shape":  {Executor: ExecutorAntigravity, Model: "gemini-4-neon", Effort: "high"},
@@ -220,7 +199,7 @@ func TestLoadConfigRuntimeRouteErrors(t *testing.T) {
 		{
 			name:      "unsaved KOGEN_INIT_ROUTE refused",
 			logins:    []string{"anthropic", "claude-code"},
-			initRoute: "supergrok",
+			initRoute: "chatgpt",
 			wantClass: "provider",
 			wantReas:  "selection_required",
 			wantExit:  4,
@@ -240,7 +219,7 @@ func TestLoadConfigRuntimeRouteErrors(t *testing.T) {
 			wantClass: "provider",
 			wantReas:  "login",
 			wantExit:  4,
-			wantTerms: []string{"chatgpt", "supergrok", "opencode-go", "anthropic", "claude-code", "agy", "PATH", "kogen provider login"},
+			wantTerms: []string{"chatgpt", "anthropic", "claude-code", "agy", "PATH", "kogen provider login"},
 		},
 		{
 			name:      "invalid local checks fails before route selection",
@@ -349,20 +328,11 @@ func TestInitRouteModels(t *testing.T) {
 		},
 		{
 			name:  "catalog provider",
-			route: initRoute{name: "supergrok", provider: "supergrok", model: "grok-4"},
+			route: initRoute{name: "anthropic", provider: "anthropic", model: "claude-opus-5-5"},
 			want: map[string]Role{
-				"shape":  {Provider: "supergrok", Model: "grok-4", Effort: "high"},
-				"build":  {Provider: "supergrok", Model: "grok-4", Effort: "medium"},
-				"review": {Provider: "supergrok", Model: "grok-4", Effort: "high"},
-			},
-		},
-		{
-			name:  "opencode-go build effort default",
-			route: initRoute{name: "opencode-go", provider: "opencode-go", model: "kimi-k3"},
-			want: map[string]Role{
-				"shape":  {Provider: "opencode-go", Model: "kimi-k3", Effort: "high"},
-				"build":  {Provider: "opencode-go", Model: "kimi-k3", Effort: "default"},
-				"review": {Provider: "opencode-go", Model: "kimi-k3", Effort: "high"},
+				"shape":  {Provider: "anthropic", Model: "claude-opus-5-5", Effort: "high"},
+				"build":  {Provider: "anthropic", Model: "claude-opus-5-5", Effort: "medium"},
+				"review": {Provider: "anthropic", Model: "claude-opus-5-5", Effort: "high"},
 			},
 		},
 		{

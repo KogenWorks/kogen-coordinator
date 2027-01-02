@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,7 +34,7 @@ const DefaultProvider = "chatgpt"
 
 // Role is one model selection. Provider is never empty for a native role; only an external
 // executor's role names none.
-// BaseURL is set only for the openai-compatible and messages-compatible providers (the host's /v1 base); it is
+// BaseURL is never set by configuration; it stays for callers that read it and is
 // omitted from JSON when empty so existing checkpoints keep their bytes.
 //
 // Executor is "" for the native role (including `executor: native`) or an external executor name.
@@ -327,9 +326,6 @@ func ParseConfig(text, file string) (*Config, error) {
 	case probs != nil:
 		problems = probs
 	case node.kind == kindMap:
-		if retired := retiredLegacyRoles(node); len(retired) > 0 {
-			return nil, configProblems(file, retired)
-		}
 		hasVersion := false
 		for _, p := range node.pairs {
 			hasVersion = hasVersion || p.key == "version"
@@ -345,25 +341,6 @@ func ParseConfig(text, file string) (*Config, error) {
 		return nil, configProblems(file, problems)
 	}
 	return cfg, nil
-}
-
-func retiredLegacyRoles(node *yamlNode) []problem {
-	var problems []problem
-	for _, block := range node.pairs {
-		if block.key != "models" || block.node.kind != kindMap {
-			continue
-		}
-		for _, role := range block.node.pairs {
-			if !slices.Contains(ModelRoles[:], role.key) || role.node.kind != kindMap {
-				continue
-			}
-			provider, present := stringAt(role.node.pairs, "provider")
-			if present && provider == "opencode-go" {
-				problems = append(problems, problem{role.line, "models." + role.key + ".provider opencode-go is no longer supported; choose a supported provider when placing the role in " + ModelsPath})
-			}
-		}
-	}
-	return problems
 }
 
 func configProblems(file string, problems []problem) error {
@@ -633,13 +610,6 @@ func (v *validator) models(node *yamlNode) map[string]Role {
 			v.add(p.line, "unknown key "+p.key)
 			continue
 		}
-		if p.node.kind == kindMap {
-			provider, present := stringAt(p.node.pairs, "provider")
-			if present && provider == "opencode-go" {
-				v.add(p.line, "models."+p.key+".provider opencode-go is no longer supported; choose a supported provider in this lineup for .kogen/project.yaml")
-				continue
-			}
-		}
 		rest, exec, ok := v.executorKeys(p)
 		if !ok {
 			continue
@@ -706,7 +676,7 @@ func (v *validator) executorKeys(p yamlPair) (rest *yamlNode, exec string, ok bo
 func (v *validator) externalRole(exec string, node *yamlNode, path string, line int) (Role, bool) {
 	good := true
 	for _, p := range node.pairs {
-		if p.key == "provider" || p.key == "base_url" {
+		if p.key == "provider" {
 			v.add(p.line, path+"."+p.key+" is not allowed with executor "+exec)
 			good = false
 		}
@@ -729,7 +699,6 @@ func (v *validator) externalRole(exec string, node *yamlNode, path string, line 
 // entry pass any effort through, except ultra, which no route lists.
 var effortLists = map[string][]string{
 	"anthropic":         {"low", "medium", "high", "xhigh", "max"},
-	"supergrok":         {"low", "medium", "high", "xhigh"},
 	ExecutorAntigravity: {"none", "low", "medium", "high", "xhigh", "max"},
 	ExecutorClaudeCode:  {"low", "medium", "high", "xhigh", "max"},
 }
@@ -753,14 +722,14 @@ func (v *validator) checkEffort(kv []yamlPair, path string, line int, route, eff
 	return false
 }
 
-// modelEffort reads a role mapping: only model, effort, provider and base_url keys, model and
+// modelEffort reads a role mapping: only model, effort and provider keys, model and
 // effort strings (non-blank when nonBlank is set).
 func modelEffort(node *yamlNode, nonBlank bool) (model, effort string, ok bool) {
 	if node.kind != kindMap {
 		return "", "", false
 	}
 	for _, p := range node.pairs {
-		if p.key != "model" && p.key != "effort" && p.key != "provider" && p.key != "base_url" {
+		if p.key != "model" && p.key != "effort" && p.key != "provider" {
 			return "", "", false
 		}
 	}
@@ -773,36 +742,24 @@ func modelEffort(node *yamlNode, nonBlank bool) (model, effort string, ok bool) 
 }
 
 // Providers lists the values a role's provider may name, in the order messages list them.
-var Providers = []string{"chatgpt", "supergrok", "anthropic", "openai-compatible", "messages-compatible"}
+var Providers = []string{"chatgpt", "anthropic"}
 
 // roleConfig applies the provider rules to a role mapping (KOGEN-057): the provider, when
 // given, is one Kogen knows; any model and effort are accepted and sent unchanged (a named
-// provider needs both non-blank). Both compatible providers need base_url, an http(s) URL; no other
-// provider takes one. Known models are defaults and documentation hints, never validation.
+// provider needs both non-blank). Known models are defaults and documentation hints, never
+// validation.
 func (v *validator) roleConfig(kv []yamlPair, path string, line int, model, effort string) (Role, bool) {
 	provider, _ := stringAt(kv, "provider")
-	present, hasBase := false, false
+	present := false
 	for _, p := range kv {
 		present = present || p.key == "provider"
-		hasBase = hasBase || p.key == "base_url"
 	}
-	base, baseOK := stringAt(kv, "base_url")
-	compatible := provider == "openai-compatible" || provider == "messages-compatible"
 	switch {
 	case present && !slices.Contains(Providers, provider):
-		v.add(line, path+".provider must be chatgpt, supergrok, anthropic, openai-compatible or messages-compatible")
+		v.add(line, path+".provider must be chatgpt or anthropic")
 		return Role{}, false
 	case present && provider != "chatgpt" && (strings.TrimSpace(model) == "" || strings.TrimSpace(effort) == ""):
 		v.add(line, path+" must be {model, effort}")
-		return Role{}, false
-	case hasBase && !compatible:
-		v.add(line, path+".base_url is only for provider openai-compatible or messages-compatible")
-		return Role{}, false
-	case compatible && !hasBase:
-		v.add(line, path+": "+provider+" needs base_url, for example http://localhost:11434/v1")
-		return Role{}, false
-	case compatible && (!baseOK || !validBaseURL(base)):
-		v.add(line, path+".base_url must be an http:// or https:// URL")
 		return Role{}, false
 	}
 	if !v.checkEffort(kv, path, line, provider, effort) {
@@ -812,17 +769,7 @@ func (v *validator) roleConfig(kv []yamlPair, path string, line int, model, effo
 	if present {
 		r.Provider = provider
 	}
-	if compatible {
-		r.BaseURL = strings.TrimRight(base, "/")
-	}
 	return r, true
-}
-
-// validBaseURL is an absolute http or https URL with a host and no query or fragment.
-func validBaseURL(s string) bool {
-	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" &&
-		u.RawQuery == "" && u.Fragment == "" && u.User == nil && !strings.ContainsAny(s, " \t\r\n")
 }
 
 func (v *validator) strings(node *yamlNode, name string) []string {

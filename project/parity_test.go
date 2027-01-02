@@ -54,7 +54,7 @@ func TestIntentHashMatchesElixir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(cfg.Protect, []string{".formatter.exs", "mix.exs"}) || cfg.Models["shape"] != (Role{Provider: "supergrok", Model: "grok-4.7", Effort: "high"}) {
+	if !slices.Equal(cfg.Protect, []string{".formatter.exs", "mix.exs"}) || cfg.Models["shape"] != (Role{Provider: "anthropic", Model: "claude-opus-5-5", Effort: "high"}) {
 		t.Fatalf("pinned configuration read as %+v", cfg)
 	}
 	for i, c := range parity.Cases {

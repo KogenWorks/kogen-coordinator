@@ -17,8 +17,8 @@ config_texts = [
   hdr <> "commands:\n  acceptance:\n    run: 'only run'\n",
   hdr <> "commands:\n  acceptance:\n    steps_dir: only/steps\n",
   hdr <> "models:\n  shape:\n    model: m1\n    effort: low\n  plan:\n    model: ignored\n    effort: x\n",
-  hdr <> "models:\n  build:\n    provider: chatgpt\n    model: gpt-6.1-sol\n    effort: medium\n  review:\n    provider: supergrok\n    model: grok-4.7\n    effort: xhigh\n",
-  hdr <> "shape_workers:\n  enabled: true\n  read:\n    model: a\n    effort: low\n  probe:\n    model: b\n    effort: medium\n  draft:\n    provider: supergrok\n    model: grok-4.7\n    effort: high\n",
+  hdr <> "models:\n  build:\n    provider: chatgpt\n    model: gpt-6.1-sol\n    effort: medium\n  review:\n    provider: anthropic\n    model: claude-opus-5-5\n    effort: xhigh\n",
+  hdr <> "shape_workers:\n  enabled: true\n  read:\n    model: a\n    effort: low\n  probe:\n    model: b\n    effort: medium\n  draft:\n    provider: anthropic\n    model: claude-opus-5-5\n    effort: high\n",
   hdr <> "shape_workers:\n  enabled: false\n  read:\n    provider: chatgpt\n    model: a\n    effort: low\n",
   hdr <> "shape_workers:\n  enabled: false\n  draft:\n    model: z\n    effort: low\n  read:\n    model: a\n    effort: low\n",
   hdr <> "commands:\n  setup:\n    - 'Δ 🙂'\n    - \"tab\\there\"\n"

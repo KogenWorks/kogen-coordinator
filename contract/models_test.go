@@ -31,7 +31,7 @@ func TestModelsLineup(t *testing.T) {
 			t.Fatalf("source: %+v", lineup.Sources)
 		}
 	}
-	team := "models:\n  build: {provider: openai-compatible, model: team, effort: high, base_url: 'http://localhost/v1/'}\n"
+	team := "models:\n  build: {provider: anthropic, model: team, effort: high}\n"
 	local := "models:\n  build: {executor: claude-code, model: local, effort: max}\n"
 	writeFile(t, root, project.ModelsPath, team)
 	writeFile(t, root, project.LocalModelsPath, local)
@@ -70,6 +70,7 @@ func TestModelsDanglingLocalLink(t *testing.T) {
 func TestModelsValidation(t *testing.T) {
 	for _, body := range []string{
 		"models:\n  build: {provider: openai-compatible, model: m, effort: high}\n",
+		"models:\n  build: {provider: anthropic, model: m, effort: high, base_url: 'http://localhost/v1'}\n",
 		"models:\n  build: {executor: claude-code, provider: anthropic, model: m, effort: max}\n",
 		"models:\n  build: {provider: anthropic, model: m, effort: ultra}\n",
 		"models: {}\nversion: 1\n",
@@ -89,24 +90,25 @@ func TestModelsValidation(t *testing.T) {
 	}
 }
 
-func TestRetiredModelsProvider(t *testing.T) {
+func TestRemovedModelsProvider(t *testing.T) {
 	for _, path := range []string{project.ModelsPath, project.LocalModelsPath} {
 		for _, role := range []string{"shape", "build", "review"} {
-			for _, fields := range []string{"provider: opencode-go, model: m, effort: high", "provider: opencode-go", "executor: claude-code, provider: opencode-go, model: m, effort: max"} {
-				t.Run(path+"/"+role+"/"+fields, func(t *testing.T) {
+			for _, provider := range []string{"supergrok", "openai-compatible", "messages-compatible", "opencode-go"} {
+				t.Run(path+"/"+role+"/"+provider, func(t *testing.T) {
 					root := t.TempDir()
 					writeFile(t, root, project.ConfigPath, "version: 1\n")
 					writeFile(t, root, project.ModelsPath, "models: {}\n")
-					writeFile(t, root, path, "models:\n  "+role+": {"+fields+"}\n")
+					writeFile(t, root, path, "models:\n  "+role+": {provider: "+provider+", model: m, effort: high}\n")
+					want := []string{"line 2: models." + role + ".provider must be chatgpt or anthropic"}
 					lineup, err := project.LoadModels(root)
 					e := wantSysError(t, err, "environment", "project_config_invalid", 3)
-					if lineup != nil || e.Detail != path || len(e.Lines) != 1 || !strings.Contains(e.Lines[0], "line 2: models."+role+".provider opencode-go is no longer supported; choose a supported provider") || !strings.Contains(e.Lines[0], project.ConfigPath) {
-						t.Fatalf("lineup refusal: %+v %+v", lineup, e)
+					if lineup != nil || e.Detail != path || !reflect.DeepEqual(e.Lines, want) {
+						t.Fatalf("lineup refusal: got %+v %+v, want %q", lineup, e, want)
 					}
 					cfg, err := project.LoadConfig(root)
 					e = wantSysError(t, err, "environment", "project_config_invalid", 3)
-					if cfg != nil || e.Detail != filepath.Join(root, path) || len(e.Lines) != 1 || !strings.Contains(e.Lines[0], "models."+role+".provider opencode-go is no longer supported") {
-						t.Fatalf("config refusal: %+v %+v", cfg, e)
+					if cfg != nil || e.Detail != filepath.Join(root, path) || !reflect.DeepEqual(e.Lines, want) {
+						t.Fatalf("config refusal: got %+v %+v, want %q", cfg, e, want)
 					}
 				})
 			}

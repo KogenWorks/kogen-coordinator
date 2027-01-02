@@ -32,7 +32,7 @@ protect:
 // teamModels is the lineup of the team file `.kogen/models.yaml`, where model roles live.
 const teamModels = `models:
   shape: {provider: anthropic, model: m, effort: max}
-  build: {provider: openai-compatible, model: b, effort: high, base_url: "http://localhost:11434/v1/"}
+  build: {provider: chatgpt, model: b, effort: high}
 `
 
 // loadWithTeamModels loads a project whose team file holds models.
@@ -85,8 +85,8 @@ func TestConfigPathAndLoad(t *testing.T) {
 	equal(t, "shape Effort", shape.Effort, "max")
 	equal(t, "shape External", shape.External(), false)
 	build := cfg.Models["build"]
-	equal(t, "build Provider", build.Provider, "openai-compatible")
-	equal(t, "build BaseURL", build.BaseURL, "http://localhost:11434/v1")
+	equal(t, "build Provider", build.Provider, "chatgpt")
+	equal(t, "build BaseURL", build.BaseURL, "")
 	equal(t, "review is the default", cfg.Models["review"], project.DefaultModels()["review"])
 }
 

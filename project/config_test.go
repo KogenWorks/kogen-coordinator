@@ -698,11 +698,6 @@ func TestProviderSelections(t *testing.T) {
 		if r, _ := parse("model: fixture, effort: arbitrary, provider: chatgpt"); r != (Role{Provider: "chatgpt", Model: "fixture", Effort: "arbitrary"}) {
 			t.Errorf("%s.%s chatgpt: %+v", section, role, r)
 		}
-		for _, effort := range []string{"low", "medium", "high", "xhigh"} {
-			if r, _ := parse("model: grok-4.7, effort: " + effort + ", provider: supergrok"); r != (Role{Provider: "supergrok", Model: "grok-4.7", Effort: effort}) {
-				t.Errorf("%s.%s supergrok %s: %+v", section, role, effort, r)
-			}
-		}
 		for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5"} {
 			for _, effort := range []string{"low", "medium", "high", "max"} {
 				if r, _ := parse("model: " + model + ", effort: " + effort + ", provider: anthropic"); r != (Role{Provider: "anthropic", Model: model, Effort: effort}) {
@@ -714,7 +709,6 @@ func TestProviderSelections(t *testing.T) {
 		// including the ones the old lists refused.
 		for _, c := range []struct{ provider, model, effort string }{
 			{"anthropic", "claude-invented", "high"}, {"anthropic", "claude-opus-5-5", "xhigh"}, {"anthropic", "claude-haiku-5-5", "low"},
-			{"supergrok", "grok-4.20-0309-reasoning", "xhigh"}, {"supergrok", "grok-5", "low"},
 			{"chatgpt", "gpt-7-preview", "minimal"},
 		} {
 			fields := "model: " + c.model + ", effort: " + c.effort + ", provider: " + c.provider
@@ -723,61 +717,27 @@ func TestProviderSelections(t *testing.T) {
 			}
 		}
 		// A named provider other than ChatGPT still needs a non-blank model and effort.
-		for _, fields := range []string{"model: '', effort: high, provider: supergrok", "model: kimi-k3, effort: ' ', provider: supergrok"} {
+		for _, fields := range []string{"model: '', effort: high, provider: anthropic", "model: m, effort: ' ', provider: anthropic"} {
 			_, se := parse(fields)
 			want := "line 2: " + section + "." + role + " must be {model, effort}"
 			if se == nil || se.Exit != 3 || !slices.Equal(se.Lines, []string{want}) {
 				t.Errorf("%s.%s %s: %+v", section, role, fields, se)
 			}
 		}
-		for _, provider := range []string{"grok", "xai", "true", "null", "claude", "opencode", "openai", "ollama"} {
-			_, se := parse("model: grok-4.7, effort: low, provider: " + provider)
-			if se == nil || se.Exit != 3 || !slices.Equal(se.Lines, []string{"line 2: " + section + "." + role + ".provider must be chatgpt, supergrok, anthropic, openai-compatible or messages-compatible"}) {
+		for _, provider := range []string{"supergrok", "openai-compatible", "messages-compatible", "opencode-go", "grok", "xai", "true", "null", "claude", "opencode", "openai", "ollama"} {
+			_, se := parse("model: m, effort: low, provider: " + provider)
+			if se == nil || se.Exit != 3 || !slices.Equal(se.Lines, []string{"line 2: " + section + "." + role + ".provider must be chatgpt or anthropic"}) {
 				t.Errorf("%s.%s provider %s: %+v", section, role, provider, se)
 			}
 		}
-		// openai-compatible: base_url is required, must be http(s), is trimmed of a trailing
-		// slash, and is refused on every other provider.
-		for _, base := range []string{"'http://localhost:11434/v1'", "\"https://llm.example.com/v1/\""} {
-			r, se := parse("provider: openai-compatible, model: qwen3-coder:30b, effort: default, base_url: " + base)
-			want := strings.TrimRight(strings.Trim(base, "'\""), "/")
-			if se != nil || r != (Role{Provider: "openai-compatible", Model: "qwen3-coder:30b", Effort: "default", BaseURL: want}) {
-				t.Errorf("%s.%s base %s: %+v %+v", section, role, base, r, se)
-			}
-		}
-		for _, base := range []string{"'https://api.example.com/v1/'", "'http://localhost:8080'"} {
-			r, se := parse("provider: messages-compatible, model: m, effort: arbitrary, base_url: " + base)
-			want := strings.TrimRight(strings.Trim(base, "'"), "/")
-			if se != nil || r != (Role{Provider: "messages-compatible", Model: "m", Effort: "arbitrary", BaseURL: want}) {
-				t.Errorf("%s.%s messages base %s: %+v %+v", section, role, base, r, se)
-			}
-		}
-		for _, c := range []struct{ fields, want string }{
-			{"model: m, effort: high", ": messages-compatible needs base_url, for example http://localhost:11434/v1"},
-			{"model: m, effort: high, base_url: ''", ".base_url must be an http:// or https:// URL"},
-			{"model: m, effort: high, base_url: 'ftp://host'", ".base_url must be an http:// or https:// URL"},
-			{"model: m, effort: high, base_url: 'http://host/?x=1'", ".base_url must be an http:// or https:// URL"},
-			{"model: m, effort: high, base_url: 'http://user@host/'", ".base_url must be an http:// or https:// URL"},
-			{"model: m, effort: high, base_url: 'http://host/#fragment'", ".base_url must be an http:// or https:// URL"},
-			{"effort: high, base_url: 'http://host'", " must be {model, effort}"},
-			{"model: m, effort: ' ', base_url: 'http://host'", " must be {model, effort}"},
+		for _, fields := range []string{
+			"model: m, effort: high, base_url: 'http://localhost:1/v1'",
+			"provider: chatgpt, model: m, effort: high, base_url: 'http://localhost:1/v1'",
+			"provider: anthropic, model: m, effort: high, base_url: ''",
 		} {
-			_, se := parse("provider: messages-compatible, " + c.fields)
-			if se == nil || se.Exit != 3 || !slices.Equal(se.Lines, []string{"line 2: " + section + "." + role + c.want}) {
-				t.Errorf("%s.%s messages %s: %+v", section, role, c.fields, se)
-			}
-		}
-		for _, c := range []struct{ fields, want string }{
-			{"provider: openai-compatible, model: m, effort: default", ": openai-compatible needs base_url, for example http://localhost:11434/v1"},
-			{"provider: openai-compatible, model: m, effort: default, base_url: 'ftp://host/v1'", ".base_url must be an http:// or https:// URL"},
-			{"provider: openai-compatible, model: m, effort: default, base_url: 'localhost:11434'", ".base_url must be an http:// or https:// URL"},
-			{"provider: openai-compatible, model: m, effort: default, base_url: 'http://h/v1?x=1'", ".base_url must be an http:// or https:// URL"},
-			{"provider: openai-compatible, model: m, effort: default, base_url: 3", ".base_url must be an http:// or https:// URL"},
-			{"model: gpt-6.1-sol, effort: high, base_url: 'http://localhost:1/v1'", ".base_url is only for provider openai-compatible or messages-compatible"},
-		} {
-			_, se := parse(c.fields)
-			if se == nil || se.Exit != 3 || !slices.Equal(se.Lines, []string{"line 2: " + section + "." + role + c.want}) {
-				t.Errorf("%s.%s %s: %+v", section, role, c.fields, se)
+			_, se := parse(fields)
+			if se == nil || se.Exit != 3 || !slices.Equal(se.Lines, []string{"line 2: " + section + "." + role + " must be {model, effort}"}) {
+				t.Errorf("%s.%s %s: %+v", section, role, fields, se)
 			}
 		}
 	}
@@ -804,14 +764,10 @@ func TestEffortPerRoute(t *testing.T) {
 		{"provider: anthropic, model: m", "ultra", false, "low, medium, high, xhigh, max"},
 		{"provider: anthropic, model: m", "default", false, "low, medium, high, xhigh, max"},
 		{"provider: anthropic, model: m", "High", false, "low, medium, high, xhigh, max"},
-		{"provider: supergrok, model: m", "xhigh", true, ""},
-		{"provider: supergrok, model: m", "max", false, "low, medium, high, xhigh"},
 		{"executor: claude-code, model: m", "max", true, ""},
 		{"executor: claude-code, model: m", "turbo", false, "low, medium, high, xhigh, max"},
 		{"model: m", "whatever", true, ""},
 		{"model: m", "ultra", false, "any effort except ultra"},
-		{"provider: openai-compatible, base_url: 'http://h/v1', model: m", "ultra", false, "any effort except ultra"},
-		{"provider: messages-compatible, base_url: 'http://h/v1', model: m", "ultra", false, "any effort except ultra"},
 	} {
 		text := "models:\n  build: {" + tt.fields + ", effort: " + tt.effort + "}\n"
 		_, err := loadModelsText(t, text)
@@ -839,8 +795,8 @@ func TestBuildExecutorSelection(t *testing.T) {
 		// Written out, the native executor is the native builder: no value differs from a file
 		// that says nothing, so checkpoints keep their bytes.
 		{"native written out", "{executor: native, model: gpt-6.1-sol, effort: medium}", Role{Provider: DefaultProvider, Model: "gpt-6.1-sol", Effort: "medium"}},
-		{"native keeps its provider", "{executor: native, provider: supergrok, model: grok-4.7, effort: low}",
-			Role{Provider: "supergrok", Model: "grok-4.7", Effort: "low"}},
+		{"native keeps its provider", "{executor: native, provider: anthropic, model: claude-opus-5-5, effort: low}",
+			Role{Provider: "anthropic", Model: "claude-opus-5-5", Effort: "low"}},
 		{"no executor", "{model: gpt-6.1-sol, effort: medium}", Role{Provider: DefaultProvider, Model: "gpt-6.1-sol", Effort: "medium"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -873,7 +829,7 @@ func TestBuildExecutorConfigurationErrors(t *testing.T) {
 		{"claude-code forbids provider", "build: {executor: claude-code, provider: anthropic, model: m, effort: e}",
 			"line 2: models.build.provider is not allowed with executor claude-code"},
 		{"claude-code forbids base_url", "build: {executor: claude-code, base_url: 'http://localhost:1/v1', model: m, effort: e}",
-			"line 2: models.build.base_url is not allowed with executor claude-code"},
+			"line 2: models.build with executor claude-code must be {model, effort} non-blank strings"},
 		{"claude-code needs a model", "build: {executor: claude-code, effort: e}", "line 2: models.build with executor claude-code must be {model, effort} non-blank strings"},
 		{"claude-code needs an effort", "build: {executor: claude-code, model: m}", "line 2: models.build with executor claude-code must be {model, effort} non-blank strings"},
 		{"claude-code needs non-blank model", "build: {executor: claude-code, model: ' ', effort: e}", "line 2: models.build with executor claude-code must be {model, effort} non-blank strings"},
@@ -924,7 +880,7 @@ func TestClaudeLineupRoleConfiguration(t *testing.T) {
 	}
 	for _, r := range roles {
 		se := modelsError(t, "models:\n  "+r+": {executor: claude-code, base_url: 'http://x/v1', model: m, effort: e}\n")
-		if !slices.Equal(se.Lines, []string{"line 2: models." + r + ".base_url is not allowed with executor claude-code"}) {
+		if !slices.Equal(se.Lines, []string{"line 2: models." + r + " with executor claude-code must be {model, effort} non-blank strings"}) {
 			t.Fatalf("%s: %+v", r, se)
 		}
 		se = modelsError(t, "models:\n  "+r+": {executor: claude-code, model: m, effort: ' '}\n")

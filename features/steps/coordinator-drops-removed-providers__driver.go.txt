@@ -1,0 +1,52 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-loop/sys"
+)
+
+type diagnostic struct {
+	Class, Reason string
+	Lines         []string
+}
+
+type result struct {
+	Returned bool
+	Progress string
+	Error    *diagnostic
+}
+
+func observe(returned bool, err error) result {
+	r := result{Returned: returned}
+	if err != nil {
+		e, ok := sys.AsError(err)
+		if !ok {
+			panic(err)
+		}
+		r.Error = &diagnostic{e.Class, e.Reason, e.Lines}
+	}
+	return r
+}
+
+func main() {
+	root, home, initRoute := os.Args[1], os.Args[2], os.Args[3]
+	env := []string{"HOME=" + home, "PATH=" + home}
+	if initRoute != "" {
+		env = append(env, "KOGEN_INIT_ROUTE="+initRoute)
+	}
+	var progress strings.Builder
+	session := sys.NewWith(env, root)
+	session.Stderr = &progress
+	config, configError := project.LoadConfig(root, session)
+	loaded := observe(config != nil, configError)
+	loaded.Progress = progress.String()
+	lineup, lineupError := project.LoadModels(root)
+	out := map[string]result{"LoadConfig": loaded, "LoadModels": observe(lineup != nil, lineupError)}
+	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
+		panic(err)
+	}
+}

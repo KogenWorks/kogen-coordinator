@@ -740,15 +740,7 @@ func (e *etf) role(r Role) {
 	if r.Provider != "" {
 		n++
 	}
-	if r.BaseURL != "" {
-		n++
-	}
 	e.mapHeader(n)
-	// Atom keys in term order: base_url (openai-compatible only) sorts before effort.
-	if r.BaseURL != "" {
-		e.atom("base_url")
-		e.binary(r.BaseURL)
-	}
 	e.atom("effort")
 	e.binary(r.Effort)
 	e.atom("model")

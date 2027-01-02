@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -18,8 +17,7 @@ import (
 //
 // `go test ./... -update` records the current Go output only for the results that no longer
 // match; matching results and all inputs stay as recorded. Changing a recorded result is a
-// deliberate, reviewed change (`git diff -- project/testdata`), above all the main-Elixir
-// results that openModelSelection normalizes: they record what Elixir main produced.
+// deliberate, reviewed change (`git diff -- project/testdata`).
 const goldenFile = "testdata/golden.json"
 
 type goldenError struct {
@@ -156,31 +154,6 @@ func elixirConfig(m map[string]any) map[string]any {
 	return m
 }
 
-var allowlistLine = regexp.MustCompile(`^line \d+: models\.(\w+): (supergrok|anthropic) supports `)
-
-// openModelSelection is main's expected configuration error under the one approved change to
-// configuration (KOGEN-057, intent go-core-migration "Open model selection"): the model and
-// effort allowlist refusals are gone and the provider list names openai-compatible. accepted
-// reports that nothing is left to refuse. The golden file itself stays exactly what main's Elixir produced.
-func openModelSelection(want *goldenError) (*goldenError, bool) {
-	var lines []string
-	dropped := false
-	for _, l := range want.Lines {
-		if allowlistLine.MatchString(l) {
-			dropped = true
-			continue
-		}
-		lines = append(lines, strings.Replace(l, "must be chatgpt, supergrok, opencode-go or anthropic",
-			"must be chatgpt, supergrok, anthropic, openai-compatible or messages-compatible", 1))
-	}
-	if dropped && len(lines) == 0 {
-		return nil, true
-	}
-	c := *want
-	c.Lines = lines
-	return &c, false
-}
-
 // goldenErrorJSON is a sys.Error in the shape golden.json records errors.
 func goldenErrorJSON(se *sys.Error) map[string]any {
 	return map[string]any{"class": se.Class, "reason": se.Reason, "detail": se.Detail, "exit": se.Exit, "lines": list(se.Lines)}
@@ -214,16 +187,7 @@ func TestConfigMatchesElixir(t *testing.T) {
 			}
 			t.Errorf(format, args...)
 		}
-		accepted := false
-		if c.Result.Error != nil {
-			c.Result.Error, accepted = openModelSelection(c.Result.Error)
-		}
 		switch {
-		case accepted:
-			// Main refused this only for its model allowlist, which KOGEN-057 removed.
-			if err != nil {
-				drift("case %d %q: KOGEN-057 accepts any model and effort, got %v", i, c.Text, err)
-			}
 		case c.Result.Error != nil:
 			se, ok := sys.AsError(err)
 			if !ok {

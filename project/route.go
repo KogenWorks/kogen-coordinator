@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/KogenAI/kogen-loop/provider"
@@ -37,13 +38,9 @@ func (r initRoute) models() map[string]Role {
 			"review": {Executor: r.executor, Model: r.model, Effort: "high"},
 		}
 	}
-	buildEffort := "medium"
-	if r.provider == "opencode-go" {
-		buildEffort = "default"
-	}
 	return map[string]Role{
 		"shape":  {Provider: r.provider, Model: r.model, Effort: "high"},
-		"build":  {Provider: r.provider, Model: r.model, Effort: buildEffort},
+		"build":  {Provider: r.provider, Model: r.model, Effort: "medium"},
 		"review": {Provider: r.provider, Model: r.model, Effort: "high"},
 	}
 }
@@ -109,7 +106,7 @@ func selectRuntimeRoute(s *sys.Session) (initRoute, string, error) {
 func savedLoginRoutes(home string) []initRoute {
 	var routes []initRoute
 	for _, info := range provider.Catalog() {
-		if info.Name == "openai-compatible" {
+		if !slices.Contains(Providers, info.Name) {
 			continue
 		}
 		if provider.RequireLogin(home, []provider.Role{{Provider: info.Name}}) != nil {
@@ -151,7 +148,7 @@ func findExecutableOnPath(pathEnv, name string) bool {
 func loginRouteLines() []string {
 	var lines []string
 	for _, info := range provider.Catalog() {
-		if info.Name == "openai-compatible" {
+		if !slices.Contains(Providers, info.Name) {
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("%s: not signed in (run: kogen provider login %s)", info.Name, info.Name))

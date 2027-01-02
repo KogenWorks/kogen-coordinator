@@ -143,9 +143,9 @@ func init() {
 		w.data["role"] = a[0]
 		w.write(project.LocalModelsPath, "models:\n  "+a[0]+": "+a[1]+"\n")
 	})
-	bind(`both loaders give that role "(.*)" "(.*)" "(.*)" "(.*)" "(.*)" and keep the others`, func(w *world, a []string) {
+	bind(`both loaders give that role "(.*)" "(.*)" "(.*)" "(.*)" and keep the others`, func(w *world, a []string) {
 		value := func(i int) string { return strings.TrimPrefix(a[i], "-") }
-		want := project.Role{Provider: value(0), Model: value(1), Effort: value(2), BaseURL: value(3), Executor: value(4)}
+		want := project.Role{Provider: value(0), Model: value(1), Effort: value(2), Executor: value(3)}
 		cfg, err := project.LoadConfig(w.root)
 		w.ok(err)
 		lineup, err := project.LoadModels(w.root)

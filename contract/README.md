@@ -36,7 +36,7 @@ They all resolve kogen-coordinator at `c4a49a4`, whose exported production code 
 
 Each item is asserted so that changing it fails the suite.
 
-- `TestRetiredModelsProvider`: both loaders refuse an explicit `opencode-go` role in either lineup as `environment/project_config_invalid` (exit 3), with no result, the invalid file and an actionable role-specific diagnostic referencing `.kogen/project.yaml`. The role wire shape and supported routes remain unchanged. A retired legacy role in `.kogen/project.yaml` is refused with guidance to choose a supported provider in `.kogen/models.yaml`; legacy roles are never adopted.
+- `TestRemovedModelsProvider`: both loaders refuse any provider other than `chatgpt` and `anthropic` in either lineup as `environment/project_config_invalid` (exit 3), with no result, the invalid file and `<path>.provider must be chatgpt or anthropic`.
 
 ### Paired adoption for issue 80024e37-9856-4734-a908-c7462f6901eb
 

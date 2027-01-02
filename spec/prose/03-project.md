@@ -3,7 +3,7 @@
 - CFG-1 A repository without `.kogen/project.yaml` is `environment/not_initialized`.
 - CFG-2 A host-local check replaces the command of the committed check with its name and keeps the committed order.
 - CFG-3 A host-local check the committed file does not name is an error.
-- CFG-4 A role in a later models file replaces that whole role: no provider, model, effort, base URL or executor is carried over, a role the file does not name is kept, and a role without both model and effort is refused.
+- CFG-4 A role in a later models file replaces that whole role: no provider, model, effort or executor is carried over, a role the file does not name is kept, and a role without both model and effort is refused.
 - CFG-5 A `models` key in `.kogen/project.yaml` is refused.
 
 # Protected paths and approvals
